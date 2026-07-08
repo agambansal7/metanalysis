@@ -1,0 +1,777 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>AI Systematic Review</title>
+
+    <!-- Fonts -->
+    <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700&family=Inter:wght@400;500;600&display=swap" rel="stylesheet">
+
+    <!-- Tailwind CSS -->
+    <script src="https://cdn.tailwindcss.com"></script>
+
+    <!-- Plotly for interactive charts -->
+    <script src="https://cdn.plot.ly/plotly-2.27.0.min.js"></script>
+
+    <script>
+        tailwind.config = {
+            theme: {
+                extend: {
+                    colors: {
+                        primary: {
+                            50: '#fff7ed',
+                            100: '#ffedd5',
+                            200: '#fed7aa',
+                            300: '#fdba74',
+                            400: '#fb923c',
+                            500: '#F45900',
+                            600: '#ea580c',
+                            700: '#c2410c',
+                        },
+                        secondary: {
+                            400: '#818cf8',
+                            500: '#314DD8',
+                            600: '#4f46e5',
+                        },
+                        dark: {
+                            800: '#1e293b',
+                            900: '#0f172a',
+                            950: '#020617',
+                        }
+                    },
+                    fontFamily: {
+                        heading: ['Plus Jakarta Sans', 'sans-serif'],
+                        body: ['Inter', 'sans-serif'],
+                    }
+                }
+            }
+        }
+    </script>
+
+    <style>
+        body {
+            font-family: 'Inter', sans-serif;
+            background: linear-gradient(135deg, #0f172a 0%, #1e293b 50%, #0f172a 100%);
+            min-height: 100vh;
+        }
+
+        h1, h2, h3, h4, h5, h6 {
+            font-family: 'Plus Jakarta Sans', sans-serif;
+        }
+
+        /* Glassmorphism */
+        .glass {
+            background: rgba(255, 255, 255, 0.05);
+            backdrop-filter: blur(10px);
+            border: 1px solid rgba(255, 255, 255, 0.1);
+        }
+
+        .glass-card {
+            background: rgba(255, 255, 255, 0.03);
+            backdrop-filter: blur(20px);
+            border: 1px solid rgba(255, 255, 255, 0.08);
+            transition: all 0.3s ease;
+        }
+
+        .glass-card:hover {
+            background: rgba(255, 255, 255, 0.06);
+            border-color: rgba(244, 89, 0, 0.3);
+            transform: translateY(-2px);
+            box-shadow: 0 20px 40px rgba(0, 0, 0, 0.3);
+        }
+
+        /* Glow effects */
+        .glow-orange {
+            box-shadow: 0 0 20px rgba(244, 89, 0, 0.3);
+        }
+
+        .glow-text {
+            text-shadow: 0 0 30px rgba(244, 89, 0, 0.5);
+        }
+
+        /* Gradient text */
+        .gradient-text {
+            background: linear-gradient(135deg, #F45900 0%, #fb923c 100%);
+            -webkit-background-clip: text;
+            -webkit-text-fill-color: transparent;
+            background-clip: text;
+        }
+
+        /* Animations */
+        @keyframes fadeInUp {
+            from {
+                opacity: 0;
+                transform: translateY(20px);
+            }
+            to {
+                opacity: 1;
+                transform: translateY(0);
+            }
+        }
+
+        .animate-fade-in {
+            animation: fadeInUp 0.5s ease-out forwards;
+        }
+
+        .animate-delay-100 { animation-delay: 0.1s; opacity: 0; }
+        .animate-delay-200 { animation-delay: 0.2s; opacity: 0; }
+        .animate-delay-300 { animation-delay: 0.3s; opacity: 0; }
+        .animate-delay-400 { animation-delay: 0.4s; opacity: 0; }
+
+        /* Custom scrollbar */
+        ::-webkit-scrollbar {
+            width: 8px;
+        }
+        ::-webkit-scrollbar-track {
+            background: rgba(255, 255, 255, 0.05);
+        }
+        ::-webkit-scrollbar-thumb {
+            background: rgba(244, 89, 0, 0.5);
+            border-radius: 4px;
+        }
+
+        /* Input styling */
+        .input-dark {
+            background: rgba(255, 255, 255, 0.05);
+            border: 1px solid rgba(255, 255, 255, 0.1);
+            color: white;
+            transition: all 0.3s ease;
+        }
+
+        .input-dark:focus {
+            border-color: #F45900;
+            box-shadow: 0 0 0 3px rgba(244, 89, 0, 0.2);
+            outline: none;
+        }
+
+        .input-dark::placeholder {
+            color: rgba(255, 255, 255, 0.4);
+        }
+
+        /* Button styles */
+        .btn-primary {
+            background: linear-gradient(135deg, #F45900 0%, #ea580c 100%);
+            transition: all 0.3s ease;
+        }
+
+        .btn-primary:hover {
+            transform: translateY(-2px);
+            box-shadow: 0 10px 30px rgba(244, 89, 0, 0.4);
+        }
+
+        .btn-secondary {
+            background: rgba(255, 255, 255, 0.1);
+            border: 1px solid rgba(255, 255, 255, 0.2);
+            transition: all 0.3s ease;
+        }
+
+        .btn-secondary:hover {
+            background: rgba(255, 255, 255, 0.15);
+            border-color: rgba(255, 255, 255, 0.3);
+        }
+
+        /* Status badges */
+        .badge-success { background: rgba(16, 185, 129, 0.2); color: #10b981; }
+        .badge-warning { background: rgba(245, 158, 11, 0.2); color: #f59e0b; }
+        .badge-error { background: rgba(239, 68, 68, 0.2); color: #ef4444; }
+        .badge-info { background: rgba(59, 130, 246, 0.2); color: #3b82f6; }
+
+        /* Progress bar */
+        .progress-bar {
+            background: rgba(255, 255, 255, 0.1);
+            overflow: hidden;
+        }
+
+        .progress-fill {
+            background: linear-gradient(90deg, #F45900 0%, #fb923c 100%);
+            transition: width 0.5s ease;
+        }
+
+        /* Sidebar nav */
+        .nav-item {
+            transition: all 0.2s ease;
+        }
+
+        .nav-item:hover, .nav-item.active {
+            background: rgba(244, 89, 0, 0.1);
+            border-left: 3px solid #F45900;
+        }
+
+        .nav-item.active {
+            color: #F45900;
+        }
+
+        /* Database checkbox cards */
+        .db-card {
+            cursor: pointer;
+            transition: all 0.3s ease;
+        }
+
+        .db-card.selected {
+            border-color: #F45900;
+            background: rgba(244, 89, 0, 0.1);
+        }
+
+        /* Toast */
+        .toast {
+            animation: slideIn 0.3s ease-out;
+        }
+
+        @keyframes slideIn {
+            from {
+                transform: translateX(100%);
+                opacity: 0;
+            }
+            to {
+                transform: translateX(0);
+                opacity: 1;
+            }
+        }
+    </style>
+</head>
+<body class="text-white">
+    <!-- Sidebar -->
+    <aside class="fixed left-0 top-0 h-full w-64 glass border-r border-white/10 z-40">
+        <div class="p-6">
+            <!-- Logo -->
+            <div class="flex items-center gap-3 mb-8">
+                <div class="w-10 h-10 rounded-xl bg-gradient-to-br from-primary-500 to-primary-600 flex items-center justify-center">
+                    <svg class="w-6 h-6 text-white" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 5H7a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2V7a2 2 0 00-2-2h-2M9 5a2 2 0 002 2h2a2 2 0 002-2M9 5a2 2 0 012-2h2a2 2 0 012 2m-3 7h3m-3 4h3m-6-4h.01M9 16h.01"></path>
+                    </svg>
+                </div>
+                <div>
+                    <h1 class="font-heading font-bold text-lg">AI Review</h1>
+                    <p class="text-xs text-white/50">Systematic Reviews</p>
+                </div>
+            </div>
+
+            <!-- Navigation -->
+            <nav class="space-y-2">
+                <button onclick="showSection('dashboard')" class="nav-item active w-full flex items-center gap-3 px-4 py-3 rounded-lg text-left" data-section="dashboard">
+                    <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 6a2 2 0 012-2h2a2 2 0 012 2v2a2 2 0 01-2 2H6a2 2 0 01-2-2V6zM14 6a2 2 0 012-2h2a2 2 0 012 2v2a2 2 0 01-2 2h-2a2 2 0 01-2-2V6zM4 16a2 2 0 012-2h2a2 2 0 012 2v2a2 2 0 01-2 2H6a2 2 0 01-2-2v-2zM14 16a2 2 0 012-2h2a2 2 0 012 2v2a2 2 0 01-2 2h-2a2 2 0 01-2-2v-2z"></path>
+                    </svg>
+                    Dashboard
+                </button>
+
+                <button onclick="showSection('search')" class="nav-item w-full flex items-center gap-3 px-4 py-3 rounded-lg text-left text-white/70" data-section="search">
+                    <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z"></path>
+                    </svg>
+                    Literature Search
+                </button>
+
+                <button onclick="showSection('screening')" class="nav-item w-full flex items-center gap-3 px-4 py-3 rounded-lg text-left text-white/70" data-section="screening">
+                    <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 5H7a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2V7a2 2 0 00-2-2h-2M9 5a2 2 0 002 2h2a2 2 0 002-2M9 5a2 2 0 012-2h2a2 2 0 012 2m-6 9l2 2 4-4"></path>
+                    </svg>
+                    Screening
+                </button>
+
+                <button onclick="showSection('extraction')" class="nav-item w-full flex items-center gap-3 px-4 py-3 rounded-lg text-left text-white/70" data-section="extraction">
+                    <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z"></path>
+                    </svg>
+                    Data Extraction
+                </button>
+
+                <button onclick="showSection('analysis')" class="nav-item w-full flex items-center gap-3 px-4 py-3 rounded-lg text-left text-white/70" data-section="analysis">
+                    <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 19v-6a2 2 0 00-2-2H5a2 2 0 00-2 2v6a2 2 0 002 2h2a2 2 0 002-2zm0 0V9a2 2 0 012-2h2a2 2 0 012 2v10m-6 0a2 2 0 002 2h2a2 2 0 002-2m0 0V5a2 2 0 012-2h2a2 2 0 012 2v14a2 2 0 01-2 2h-2a2 2 0 01-2-2z"></path>
+                    </svg>
+                    Meta-Analysis
+                </button>
+
+                <button onclick="showSection('reports')" class="nav-item w-full flex items-center gap-3 px-4 py-3 rounded-lg text-left text-white/70" data-section="reports">
+                    <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 10v6m0 0l-3-3m3 3l3-3m2 8H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z"></path>
+                    </svg>
+                    Reports & Export
+                </button>
+            </nav>
+        </div>
+
+        <!-- Project Selector -->
+        <div class="absolute bottom-0 left-0 right-0 p-4 border-t border-white/10">
+            <label class="text-xs text-white/50 mb-2 block">Current Project</label>
+            <select id="global-project-select" class="input-dark w-full rounded-lg px-3 py-2 text-sm">
+                <option value="">Select project...</option>
+            </select>
+        </div>
+    </aside>
+
+    <!-- Main Content -->
+    <main class="ml-64 min-h-screen p-8">
+        <!-- Dashboard Section -->
+        <section id="dashboard-section" class="section">
+            <!-- Header -->
+            <div class="mb-8 animate-fade-in">
+                <h2 class="font-heading text-3xl font-bold mb-2">
+                    Welcome to <span class="gradient-text">AI Systematic Review</span>
+                </h2>
+                <p class="text-white/60">Automated literature search, screening, and meta-analysis powered by AI</p>
+            </div>
+
+            <!-- Quick Actions -->
+            <div class="grid grid-cols-3 gap-6 mb-8">
+                <div class="glass-card rounded-2xl p-6 animate-fade-in animate-delay-100">
+                    <div class="w-12 h-12 rounded-xl bg-primary-500/20 flex items-center justify-center mb-4">
+                        <svg class="w-6 h-6 text-primary-500" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 6v6m0 0v6m0-6h6m-6 0H6"></path>
+                        </svg>
+                    </div>
+                    <h3 class="font-heading font-semibold text-lg mb-2">New Review</h3>
+                    <p class="text-white/50 text-sm mb-4">Start a new systematic review project</p>
+                    <button onclick="showNewProjectModal()" class="btn-primary text-white px-4 py-2 rounded-lg text-sm font-medium w-full">
+                        Create Project
+                    </button>
+                </div>
+
+                <div class="glass-card rounded-2xl p-6 animate-fade-in animate-delay-200">
+                    <div class="w-12 h-12 rounded-xl bg-secondary-500/20 flex items-center justify-center mb-4">
+                        <svg class="w-6 h-6 text-secondary-400" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z"></path>
+                        </svg>
+                    </div>
+                    <h3 class="font-heading font-semibold text-lg mb-2">Search Literature</h3>
+                    <p class="text-white/50 text-sm mb-4">Search PubMed, Semantic Scholar & more</p>
+                    <button onclick="showSection('search')" class="btn-secondary text-white px-4 py-2 rounded-lg text-sm font-medium w-full">
+                        Start Search
+                    </button>
+                </div>
+
+                <div class="glass-card rounded-2xl p-6 animate-fade-in animate-delay-300">
+                    <div class="w-12 h-12 rounded-xl bg-green-500/20 flex items-center justify-center mb-4">
+                        <svg class="w-6 h-6 text-green-400" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 19v-6a2 2 0 00-2-2H5a2 2 0 00-2 2v6a2 2 0 002 2h2a2 2 0 002-2zm0 0V9a2 2 0 012-2h2a2 2 0 012 2v10m-6 0a2 2 0 002 2h2a2 2 0 002-2m0 0V5a2 2 0 012-2h2a2 2 0 012 2v14a2 2 0 01-2 2h-2a2 2 0 01-2-2z"></path>
+                        </svg>
+                    </div>
+                    <h3 class="font-heading font-semibold text-lg mb-2">Run Analysis</h3>
+                    <p class="text-white/50 text-sm mb-4">Meta-analysis with forest plots</p>
+                    <button onclick="showSection('analysis')" class="btn-secondary text-white px-4 py-2 rounded-lg text-sm font-medium w-full">
+                        View Analyses
+                    </button>
+                </div>
+            </div>
+
+            <!-- Projects List -->
+            <div class="glass-card rounded-2xl p-6 animate-fade-in animate-delay-400">
+                <div class="flex justify-between items-center mb-6">
+                    <h3 class="font-heading font-semibold text-xl">Your Projects</h3>
+                    <button onclick="loadProjects()" class="text-white/50 hover:text-white transition-colors">
+                        <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15"></path>
+                        </svg>
+                    </button>
+                </div>
+                <div id="projects-list" class="space-y-4">
+                    <!-- Projects loaded here -->
+                </div>
+            </div>
+        </section>
+
+        <!-- Search Section -->
+        <section id="search-section" class="section hidden">
+            <div class="mb-8">
+                <h2 class="font-heading text-3xl font-bold mb-2">Literature Search</h2>
+                <p class="text-white/60">Search multiple databases with AI-generated queries</p>
+            </div>
+
+            <!-- Research Question -->
+            <div class="glass-card rounded-2xl p-6 mb-6">
+                <h3 class="font-heading font-semibold text-lg mb-4">Research Question</h3>
+                <div id="search-question-display" class="p-4 bg-white/5 rounded-lg text-white/80">
+                    Select a project to see the research question
+                </div>
+
+                <!-- Question Validation Feedback -->
+                <div id="question-validation" class="hidden mt-4 p-4 rounded-lg">
+                    <div class="flex items-center gap-2 mb-2">
+                        <span id="validation-icon"></span>
+                        <span id="validation-score" class="font-semibold"></span>
+                    </div>
+                    <div id="validation-issues" class="text-sm text-white/70"></div>
+                </div>
+            </div>
+
+            <!-- Database Selection -->
+            <div class="glass-card rounded-2xl p-6 mb-6">
+                <h3 class="font-heading font-semibold text-lg mb-4">Select Databases</h3>
+                <div class="grid grid-cols-4 gap-4" id="database-selection">
+                    <label class="db-card glass-card rounded-xl p-4 cursor-pointer selected" data-db="pubmed">
+                        <input type="checkbox" name="databases" value="pubmed" checked class="hidden">
+                        <div class="flex items-center gap-3">
+                            <div class="w-10 h-10 rounded-lg bg-blue-500/20 flex items-center justify-center">
+                                <span class="text-blue-400 font-bold text-sm">PM</span>
+                            </div>
+                            <div>
+                                <div class="font-medium">PubMed</div>
+                                <div class="text-xs text-white/50">35M+ articles</div>
+                            </div>
+                        </div>
+                    </label>
+
+                    <label class="db-card glass-card rounded-xl p-4 cursor-pointer" data-db="semantic_scholar">
+                        <input type="checkbox" name="databases" value="semantic_scholar" class="hidden">
+                        <div class="flex items-center gap-3">
+                            <div class="w-10 h-10 rounded-lg bg-purple-500/20 flex items-center justify-center">
+                                <span class="text-purple-400 font-bold text-sm">S2</span>
+                            </div>
+                            <div>
+                                <div class="font-medium">Semantic Scholar</div>
+                                <div class="text-xs text-white/50">200M+ papers</div>
+                            </div>
+                        </div>
+                    </label>
+
+                    <label class="db-card glass-card rounded-xl p-4 cursor-pointer" data-db="openalex">
+                        <input type="checkbox" name="databases" value="openalex" class="hidden">
+                        <div class="flex items-center gap-3">
+                            <div class="w-10 h-10 rounded-lg bg-green-500/20 flex items-center justify-center">
+                                <span class="text-green-400 font-bold text-sm">OA</span>
+                            </div>
+                            <div>
+                                <div class="font-medium">OpenAlex</div>
+                                <div class="text-xs text-white/50">250M+ works</div>
+                            </div>
+                        </div>
+                    </label>
+
+                    <label class="db-card glass-card rounded-xl p-4 cursor-pointer" data-db="clinicaltrials">
+                        <input type="checkbox" name="databases" value="clinicaltrials" class="hidden">
+                        <div class="flex items-center gap-3">
+                            <div class="w-10 h-10 rounded-lg bg-orange-500/20 flex items-center justify-center">
+                                <span class="text-orange-400 font-bold text-sm">CT</span>
+                            </div>
+                            <div>
+                                <div class="font-medium">ClinicalTrials.gov</div>
+                                <div class="text-xs text-white/50">450K+ trials</div>
+                            </div>
+                        </div>
+                    </label>
+                </div>
+            </div>
+
+            <!-- Search Filters -->
+            <div class="glass-card rounded-2xl p-6 mb-6">
+                <h3 class="font-heading font-semibold text-lg mb-4">Search Filters</h3>
+                <div class="grid grid-cols-4 gap-4">
+                    <div>
+                        <label class="text-sm text-white/60 mb-2 block">Date From</label>
+                        <input type="date" id="date-from" class="input-dark w-full rounded-lg px-3 py-2">
+                    </div>
+                    <div>
+                        <label class="text-sm text-white/60 mb-2 block">Date To</label>
+                        <input type="date" id="date-to" class="input-dark w-full rounded-lg px-3 py-2">
+                    </div>
+                    <div>
+                        <label class="text-sm text-white/60 mb-2 block">Study Type</label>
+                        <select id="study-type" class="input-dark w-full rounded-lg px-3 py-2">
+                            <option value="">All types</option>
+                            <option value="rct">RCT only</option>
+                            <option value="meta_analysis">Meta-Analysis</option>
+                            <option value="systematic_review">Systematic Review</option>
+                            <option value="clinical_trial">Clinical Trial</option>
+                        </select>
+                    </div>
+                    <div>
+                        <label class="text-sm text-white/60 mb-2 block">Max Results</label>
+                        <input type="number" id="max-results" value="500" class="input-dark w-full rounded-lg px-3 py-2">
+                    </div>
+                </div>
+            </div>
+
+            <!-- Search Actions -->
+            <div class="flex gap-4 mb-6">
+                <button onclick="generateSearchStrategy()" class="btn-secondary text-white px-6 py-3 rounded-lg font-medium flex items-center gap-2">
+                    <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M13 10V3L4 14h7v7l9-11h-7z"></path>
+                    </svg>
+                    Generate AI Strategy
+                </button>
+                <button onclick="executeEnhancedSearch()" class="btn-primary text-white px-6 py-3 rounded-lg font-medium flex items-center gap-2">
+                    <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z"></path>
+                    </svg>
+                    Execute Search
+                </button>
+            </div>
+
+            <!-- Search Results -->
+            <div id="search-results-section" class="hidden">
+                <div class="glass-card rounded-2xl p-6">
+                    <h3 class="font-heading font-semibold text-lg mb-4">Search Results</h3>
+                    <div id="search-results-content"></div>
+                </div>
+            </div>
+        </section>
+
+        <!-- Screening Section -->
+        <section id="screening-section" class="section hidden">
+            <div class="mb-8">
+                <h2 class="font-heading text-3xl font-bold mb-2">Article Screening</h2>
+                <p class="text-white/60">AI-powered title and abstract screening</p>
+            </div>
+
+            <!-- Screening Stats -->
+            <div class="grid grid-cols-5 gap-4 mb-6">
+                <div class="glass-card rounded-xl p-4 text-center">
+                    <div class="text-3xl font-bold" id="stat-total">0</div>
+                    <div class="text-sm text-white/50">Total</div>
+                </div>
+                <div class="glass-card rounded-xl p-4 text-center">
+                    <div class="text-3xl font-bold text-blue-400" id="stat-screened">0</div>
+                    <div class="text-sm text-white/50">Screened</div>
+                </div>
+                <div class="glass-card rounded-xl p-4 text-center">
+                    <div class="text-3xl font-bold text-green-400" id="stat-included">0</div>
+                    <div class="text-sm text-white/50">Included</div>
+                </div>
+                <div class="glass-card rounded-xl p-4 text-center">
+                    <div class="text-3xl font-bold text-red-400" id="stat-excluded">0</div>
+                    <div class="text-sm text-white/50">Excluded</div>
+                </div>
+                <div class="glass-card rounded-xl p-4 text-center">
+                    <div class="text-3xl font-bold text-yellow-400" id="stat-pending">0</div>
+                    <div class="text-sm text-white/50">Pending Review</div>
+                </div>
+            </div>
+
+            <!-- Progress Bar -->
+            <div class="glass-card rounded-xl p-4 mb-6">
+                <div class="flex justify-between text-sm mb-2">
+                    <span class="text-white/60">Screening Progress</span>
+                    <span id="progress-percent">0%</span>
+                </div>
+                <div class="progress-bar h-2 rounded-full">
+                    <div class="progress-fill h-full rounded-full" id="screening-progress" style="width: 0%"></div>
+                </div>
+            </div>
+
+            <!-- Screening Actions -->
+            <div class="flex gap-4 mb-6">
+                <button onclick="startAIScreening()" class="btn-primary text-white px-6 py-3 rounded-lg font-medium flex items-center gap-2">
+                    <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M13 10V3L4 14h7v7l9-11h-7z"></path>
+                    </svg>
+                    Start AI Screening
+                </button>
+                <button onclick="bulkConfirm()" class="btn-secondary text-white px-6 py-3 rounded-lg font-medium">
+                    Bulk Confirm High Confidence
+                </button>
+            </div>
+
+            <!-- Filter Tabs -->
+            <div class="flex gap-2 mb-6">
+                <button onclick="filterScreening('needs_review')" class="filter-btn px-4 py-2 rounded-lg bg-white/10 text-white" data-filter="needs_review">
+                    Needs Review
+                </button>
+                <button onclick="filterScreening('include')" class="filter-btn px-4 py-2 rounded-lg text-white/60" data-filter="include">
+                    Included
+                </button>
+                <button onclick="filterScreening('exclude')" class="filter-btn px-4 py-2 rounded-lg text-white/60" data-filter="exclude">
+                    Excluded
+                </button>
+                <button onclick="filterScreening('unscreened')" class="filter-btn px-4 py-2 rounded-lg text-white/60" data-filter="unscreened">
+                    Unscreened
+                </button>
+            </div>
+
+            <!-- Articles List -->
+            <div id="screening-articles" class="space-y-4">
+                <!-- Articles loaded here -->
+            </div>
+        </section>
+
+        <!-- Analysis Section -->
+        <section id="analysis-section" class="section hidden">
+            <div class="mb-8">
+                <h2 class="font-heading text-3xl font-bold mb-2">Meta-Analysis</h2>
+                <p class="text-white/60">Statistical analysis with interactive visualizations</p>
+            </div>
+
+            <!-- Analysis Configuration -->
+            <div class="glass-card rounded-2xl p-6 mb-6">
+                <h3 class="font-heading font-semibold text-lg mb-4">Configure Analysis</h3>
+                <div class="grid grid-cols-4 gap-4">
+                    <div>
+                        <label class="text-sm text-white/60 mb-2 block">Outcome</label>
+                        <select id="outcome-select" class="input-dark w-full rounded-lg px-3 py-2">
+                            <option value="">Select outcome...</option>
+                        </select>
+                    </div>
+                    <div>
+                        <label class="text-sm text-white/60 mb-2 block">Effect Measure</label>
+                        <select id="effect-measure" class="input-dark w-full rounded-lg px-3 py-2">
+                            <option value="SMD">SMD</option>
+                            <option value="MD">Mean Difference</option>
+                            <option value="OR">Odds Ratio</option>
+                            <option value="RR">Risk Ratio</option>
+                            <option value="HR">Hazard Ratio</option>
+                        </select>
+                    </div>
+                    <div>
+                        <label class="text-sm text-white/60 mb-2 block">Model</label>
+                        <select id="analysis-model" class="input-dark w-full rounded-lg px-3 py-2">
+                            <option value="random">Random Effects</option>
+                            <option value="fixed">Fixed Effects</option>
+                            <option value="bayesian">Bayesian</option>
+                        </select>
+                    </div>
+                    <div class="flex items-end">
+                        <button onclick="runAnalysis()" class="btn-primary text-white px-6 py-2 rounded-lg font-medium w-full">
+                            Run Analysis
+                        </button>
+                    </div>
+                </div>
+            </div>
+
+            <!-- Results Display -->
+            <div id="analysis-results-section" class="hidden">
+                <div class="grid grid-cols-2 gap-6 mb-6">
+                    <!-- Main Result -->
+                    <div class="glass-card rounded-2xl p-6">
+                        <h3 class="font-heading font-semibold text-lg mb-4">Pooled Effect</h3>
+                        <div class="text-center">
+                            <div class="text-4xl font-bold gradient-text" id="pooled-effect">--</div>
+                            <div class="text-white/60 mt-2" id="pooled-ci">95% CI: [--]</div>
+                            <div class="text-white/60" id="pooled-pvalue">p = --</div>
+                        </div>
+                    </div>
+
+                    <!-- Heterogeneity -->
+                    <div class="glass-card rounded-2xl p-6">
+                        <h3 class="font-heading font-semibold text-lg mb-4">Heterogeneity</h3>
+                        <div class="grid grid-cols-2 gap-4">
+                            <div class="text-center">
+                                <div class="text-2xl font-bold" id="i-squared">--%</div>
+                                <div class="text-sm text-white/50">I²</div>
+                            </div>
+                            <div class="text-center">
+                                <div class="text-2xl font-bold" id="tau-squared">--</div>
+                                <div class="text-sm text-white/50">τ²</div>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- Interactive Forest Plot -->
+                <div class="glass-card rounded-2xl p-6 mb-6">
+                    <div class="flex justify-between items-center mb-4">
+                        <h3 class="font-heading font-semibold text-lg">Forest Plot</h3>
+                        <div class="flex gap-2">
+                            <button onclick="downloadPlot('forest')" class="btn-secondary text-white px-3 py-1 rounded text-sm">
+                                Download PNG
+                            </button>
+                        </div>
+                    </div>
+                    <div id="forest-plot-container" style="height: 500px;"></div>
+                </div>
+
+                <!-- Funnel Plot -->
+                <div class="glass-card rounded-2xl p-6">
+                    <h3 class="font-heading font-semibold text-lg mb-4">Funnel Plot</h3>
+                    <div id="funnel-plot-container" style="height: 400px;"></div>
+                </div>
+            </div>
+        </section>
+
+        <!-- Reports Section -->
+        <section id="reports-section" class="section hidden">
+            <div class="mb-8">
+                <h2 class="font-heading text-3xl font-bold mb-2">Reports & Export</h2>
+                <p class="text-white/60">Generate publication-ready reports</p>
+            </div>
+
+            <div class="grid grid-cols-2 gap-6">
+                <div class="glass-card rounded-2xl p-6">
+                    <h3 class="font-heading font-semibold text-lg mb-4">PRISMA Flow Diagram</h3>
+                    <p class="text-white/50 text-sm mb-4">Generate PRISMA 2020 compliant flow diagram</p>
+                    <button onclick="generatePRISMA()" class="btn-primary text-white px-4 py-2 rounded-lg text-sm">
+                        Generate PRISMA
+                    </button>
+                </div>
+
+                <div class="glass-card rounded-2xl p-6">
+                    <h3 class="font-heading font-semibold text-lg mb-4">GRADE Assessment</h3>
+                    <p class="text-white/50 text-sm mb-4">Assess quality of evidence using GRADE</p>
+                    <button onclick="runGRADE()" class="btn-primary text-white px-4 py-2 rounded-lg text-sm">
+                        Run GRADE
+                    </button>
+                </div>
+
+                <div class="glass-card rounded-2xl p-6">
+                    <h3 class="font-heading font-semibold text-lg mb-4">Full Report</h3>
+                    <p class="text-white/50 text-sm mb-4">Generate complete manuscript with methods & results</p>
+                    <button onclick="generateFullReport()" class="btn-primary text-white px-4 py-2 rounded-lg text-sm">
+                        Generate Report
+                    </button>
+                </div>
+
+                <div class="glass-card rounded-2xl p-6">
+                    <h3 class="font-heading font-semibold text-lg mb-4">Export Data</h3>
+                    <p class="text-white/50 text-sm mb-4">Export extracted data as CSV or Excel</p>
+                    <button onclick="exportData()" class="btn-secondary text-white px-4 py-2 rounded-lg text-sm">
+                        Export CSV
+                    </button>
+                </div>
+            </div>
+        </section>
+    </main>
+
+    <!-- New Project Modal -->
+    <div id="new-project-modal" class="hidden fixed inset-0 bg-black/70 flex items-center justify-center z-50">
+        <div class="glass-card rounded-2xl p-8 w-full max-w-2xl mx-4 animate-fade-in">
+            <h3 class="font-heading text-2xl font-bold mb-6">Create New Review</h3>
+            <form id="new-project-form" class="space-y-4">
+                <div>
+                    <label class="text-sm text-white/60 mb-2 block">Project Name</label>
+                    <input type="text" id="project-name" class="input-dark w-full rounded-lg px-4 py-3"
+                           placeholder="e.g., SGLT2 Inhibitors in Heart Failure" required>
+                </div>
+                <div>
+                    <label class="text-sm text-white/60 mb-2 block">Research Question</label>
+                    <textarea id="research-question" class="input-dark w-full rounded-lg px-4 py-3 h-24"
+                              placeholder="e.g., What is the effect of SGLT2 inhibitors on cardiovascular outcomes..." required></textarea>
+                    <button type="button" onclick="validateQuestion()" class="text-primary-500 text-sm mt-2 hover:underline">
+                        Validate with AI
+                    </button>
+                </div>
+                <div>
+                    <label class="text-sm text-white/60 mb-2 block">Inclusion Criteria (one per line)</label>
+                    <textarea id="inclusion-criteria" class="input-dark w-full rounded-lg px-4 py-3 h-24"
+                              placeholder="Randomized controlled trials&#10;Adult patients&#10;..."></textarea>
+                </div>
+                <div>
+                    <label class="text-sm text-white/60 mb-2 block">Exclusion Criteria (one per line)</label>
+                    <textarea id="exclusion-criteria" class="input-dark w-full rounded-lg px-4 py-3 h-24"
+                              placeholder="Animal studies&#10;Conference abstracts only&#10;..."></textarea>
+                </div>
+                <div class="flex justify-end gap-4 pt-4">
+                    <button type="button" onclick="hideNewProjectModal()" class="btn-secondary text-white px-6 py-3 rounded-lg">
+                        Cancel
+                    </button>
+                    <button type="submit" class="btn-primary text-white px-6 py-3 rounded-lg font-medium">
+                        Create Project
+                    </button>
+                </div>
+            </form>
+        </div>
+    </div>
+
+    <!-- Loading Overlay -->
+    <div id="loading-overlay" class="hidden fixed inset-0 bg-black/70 flex items-center justify-center z-50">
+        <div class="text-center">
+            <div class="w-16 h-16 border-4 border-primary-500/30 border-t-primary-500 rounded-full animate-spin mb-4"></div>
+            <p id="loading-message" class="text-white/80">Loading...</p>
+        </div>
+    </div>
+
+    <!-- Toast Container -->
+    <div id="toast-container" class="fixed bottom-4 right-4 z-50 space-y-2"></div>
+
+    <script src="js/app-v2.js"></script>
+</body>
+</html>

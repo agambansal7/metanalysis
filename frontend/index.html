@@ -1,0 +1,345 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>AI Systematic Review System</title>
+    <link href="https://cdn.jsdelivr.net/npm/tailwindcss@2.2.19/dist/tailwind.min.css" rel="stylesheet">
+    <link rel="stylesheet" href="css/styles.css">
+</head>
+<body class="bg-gray-100 min-h-screen">
+    <!-- Navigation -->
+    <nav class="bg-blue-600 text-white shadow-lg">
+        <div class="container mx-auto px-4 py-3">
+            <div class="flex items-center justify-between">
+                <h1 class="text-xl font-bold">AI Systematic Review</h1>
+                <div class="flex space-x-4">
+                    <button onclick="showSection('projects')" class="nav-link hover:text-blue-200">Projects</button>
+                    <button onclick="showSection('search')" class="nav-link hover:text-blue-200">Search</button>
+                    <button onclick="showSection('screening')" class="nav-link hover:text-blue-200">Screening</button>
+                    <button onclick="showSection('analysis')" class="nav-link hover:text-blue-200">Analysis</button>
+                </div>
+            </div>
+        </div>
+    </nav>
+
+    <!-- Main Content -->
+    <main class="container mx-auto px-4 py-8">
+        <!-- Projects Section -->
+        <section id="projects-section" class="section">
+            <div class="bg-white rounded-lg shadow-md p-6">
+                <div class="flex justify-between items-center mb-6">
+                    <h2 class="text-2xl font-bold text-gray-800">Systematic Review Projects</h2>
+                    <button onclick="showNewProjectModal()" class="bg-blue-600 text-white px-4 py-2 rounded-lg hover:bg-blue-700">
+                        + New Project
+                    </button>
+                </div>
+                <div id="projects-list" class="space-y-4">
+                    <!-- Projects loaded here -->
+                </div>
+            </div>
+        </section>
+
+        <!-- Search Section -->
+        <section id="search-section" class="section hidden">
+            <div class="bg-white rounded-lg shadow-md p-6">
+                <h2 class="text-2xl font-bold text-gray-800 mb-6">Literature Search</h2>
+
+                <div id="search-project-select" class="mb-6">
+                    <label class="block text-gray-700 font-medium mb-2">Select Project</label>
+                    <select id="search-project-id" class="w-full p-3 border rounded-lg" onchange="loadSearchProject()">
+                        <option value="">-- Select Project --</option>
+                    </select>
+                </div>
+
+                <div id="search-content" class="hidden">
+                    <!-- Research Question -->
+                    <div class="mb-6 p-4 bg-blue-50 rounded-lg">
+                        <h3 class="font-semibold text-blue-800">Research Question</h3>
+                        <p id="search-question" class="text-gray-700 mt-2"></p>
+                    </div>
+
+                    <!-- PICO Display -->
+                    <div id="pico-display" class="mb-6 hidden">
+                        <h3 class="font-semibold text-gray-800 mb-3">PICO Framework</h3>
+                        <div class="grid grid-cols-2 gap-4" id="pico-grid"></div>
+                    </div>
+
+                    <!-- Search Strategy -->
+                    <div class="mb-6">
+                        <div class="flex justify-between items-center mb-3">
+                            <h3 class="font-semibold text-gray-800">Search Strategy</h3>
+                            <button onclick="generateSearchStrategy()" class="bg-green-600 text-white px-4 py-2 rounded-lg hover:bg-green-700">
+                                Generate Strategy
+                            </button>
+                        </div>
+                        <div id="search-strategy" class="hidden">
+                            <div class="mb-4">
+                                <label class="block text-gray-700 font-medium mb-2">PubMed Query</label>
+                                <textarea id="pubmed-query" class="w-full p-3 border rounded-lg h-32 font-mono text-sm"></textarea>
+                            </div>
+                            <div class="mb-4">
+                                <label class="block text-gray-700 font-medium mb-2">Cochrane Query</label>
+                                <textarea id="cochrane-query" class="w-full p-3 border rounded-lg h-32 font-mono text-sm"></textarea>
+                            </div>
+                        </div>
+                    </div>
+
+                    <!-- Execute Search -->
+                    <div class="mb-6">
+                        <h3 class="font-semibold text-gray-800 mb-3">Execute Search</h3>
+                        <div class="flex gap-4">
+                            <label class="flex items-center">
+                                <input type="radio" name="search-database" value="pubmed" checked class="mr-2">
+                                PubMed
+                            </label>
+                            <label class="flex items-center">
+                                <input type="radio" name="search-database" value="cochrane" class="mr-2">
+                                Cochrane
+                            </label>
+                            <label class="flex items-center">
+                                <input type="radio" name="search-database" value="both" class="mr-2">
+                                Both
+                            </label>
+                        </div>
+                        <div class="mt-4 flex gap-4">
+                            <input type="number" id="max-results" value="500" min="10" max="5000"
+                                   class="w-32 p-2 border rounded-lg" placeholder="Max results">
+                            <button onclick="executeSearch()" class="bg-blue-600 text-white px-6 py-2 rounded-lg hover:bg-blue-700">
+                                Execute Search
+                            </button>
+                        </div>
+                    </div>
+
+                    <!-- Search Results -->
+                    <div id="search-results" class="hidden">
+                        <h3 class="font-semibold text-gray-800 mb-3">Search Results</h3>
+                        <div id="search-results-content"></div>
+                    </div>
+                </div>
+            </div>
+        </section>
+
+        <!-- Screening Section -->
+        <section id="screening-section" class="section hidden">
+            <div class="bg-white rounded-lg shadow-md p-6">
+                <h2 class="text-2xl font-bold text-gray-800 mb-6">Article Screening</h2>
+
+                <div class="mb-6">
+                    <label class="block text-gray-700 font-medium mb-2">Select Project</label>
+                    <select id="screening-project-id" class="w-full p-3 border rounded-lg" onchange="loadScreeningProject()">
+                        <option value="">-- Select Project --</option>
+                    </select>
+                </div>
+
+                <div id="screening-content" class="hidden">
+                    <!-- Screening Status -->
+                    <div id="screening-status" class="mb-6 p-4 bg-gray-50 rounded-lg">
+                        <h3 class="font-semibold text-gray-800 mb-3">Screening Progress</h3>
+                        <div class="grid grid-cols-4 gap-4" id="screening-stats"></div>
+                        <div class="mt-4">
+                            <div class="w-full bg-gray-200 rounded-full h-2.5">
+                                <div id="screening-progress-bar" class="bg-blue-600 h-2.5 rounded-full" style="width: 0%"></div>
+                            </div>
+                        </div>
+                    </div>
+
+                    <!-- Action Buttons -->
+                    <div class="mb-6 flex gap-4">
+                        <button onclick="startBatchScreening()" class="bg-green-600 text-white px-4 py-2 rounded-lg hover:bg-green-700">
+                            Start AI Screening
+                        </button>
+                        <button onclick="bulkConfirmIncludes()" class="bg-blue-600 text-white px-4 py-2 rounded-lg hover:bg-blue-700">
+                            Bulk Confirm Includes
+                        </button>
+                    </div>
+
+                    <!-- Filter Tabs -->
+                    <div class="mb-4 border-b">
+                        <div class="flex space-x-4">
+                            <button onclick="filterArticles('needs_review')" class="filter-tab px-4 py-2 border-b-2 border-blue-600 text-blue-600">
+                                Needs Review
+                            </button>
+                            <button onclick="filterArticles('include')" class="filter-tab px-4 py-2 text-gray-600 hover:text-blue-600">
+                                Included
+                            </button>
+                            <button onclick="filterArticles('exclude')" class="filter-tab px-4 py-2 text-gray-600 hover:text-blue-600">
+                                Excluded
+                            </button>
+                            <button onclick="filterArticles('unscreened')" class="filter-tab px-4 py-2 text-gray-600 hover:text-blue-600">
+                                Unscreened
+                            </button>
+                        </div>
+                    </div>
+
+                    <!-- Articles List -->
+                    <div id="articles-list" class="space-y-4">
+                        <!-- Articles loaded here -->
+                    </div>
+                </div>
+            </div>
+        </section>
+
+        <!-- Analysis Section -->
+        <section id="analysis-section" class="section hidden">
+            <div class="bg-white rounded-lg shadow-md p-6">
+                <h2 class="text-2xl font-bold text-gray-800 mb-6">Meta-Analysis</h2>
+
+                <div class="mb-6">
+                    <label class="block text-gray-700 font-medium mb-2">Select Project</label>
+                    <select id="analysis-project-id" class="w-full p-3 border rounded-lg" onchange="loadAnalysisProject()">
+                        <option value="">-- Select Project --</option>
+                    </select>
+                </div>
+
+                <div id="analysis-content" class="hidden">
+                    <!-- Project Summary -->
+                    <div id="project-summary" class="mb-6 p-4 bg-gray-50 rounded-lg">
+                        <h3 class="font-semibold text-gray-800 mb-3">Project Summary</h3>
+                        <div id="summary-stats" class="grid grid-cols-4 gap-4"></div>
+                    </div>
+
+                    <!-- Studies List -->
+                    <div class="mb-6">
+                        <div class="flex justify-between items-center mb-3">
+                            <h3 class="font-semibold text-gray-800">Included Studies</h3>
+                            <button onclick="showUploadModal()" class="bg-green-600 text-white px-4 py-2 rounded-lg hover:bg-green-700">
+                                Upload PDF
+                            </button>
+                        </div>
+                        <div id="studies-list" class="space-y-3"></div>
+                    </div>
+
+                    <!-- Run Analysis -->
+                    <div class="mb-6 p-4 bg-blue-50 rounded-lg">
+                        <h3 class="font-semibold text-gray-800 mb-3">Run Meta-Analysis</h3>
+                        <div class="grid grid-cols-2 gap-4 mb-4">
+                            <div>
+                                <label class="block text-gray-700 mb-2">Analysis Name</label>
+                                <input type="text" id="analysis-name" class="w-full p-2 border rounded-lg" placeholder="e.g., Primary Outcome">
+                            </div>
+                            <div>
+                                <label class="block text-gray-700 mb-2">Outcome</label>
+                                <select id="outcome-select" class="w-full p-2 border rounded-lg">
+                                    <option value="">-- Select Outcome --</option>
+                                </select>
+                            </div>
+                            <div>
+                                <label class="block text-gray-700 mb-2">Effect Measure</label>
+                                <select id="effect-measure" class="w-full p-2 border rounded-lg">
+                                    <option value="SMD">SMD (Standardized Mean Difference)</option>
+                                    <option value="MD">MD (Mean Difference)</option>
+                                    <option value="OR">OR (Odds Ratio)</option>
+                                    <option value="RR">RR (Risk Ratio)</option>
+                                    <option value="HR">HR (Hazard Ratio)</option>
+                                </select>
+                            </div>
+                            <div>
+                                <label class="block text-gray-700 mb-2">Model</label>
+                                <select id="analysis-model" class="w-full p-2 border rounded-lg">
+                                    <option value="random">Random Effects</option>
+                                    <option value="fixed">Fixed Effects</option>
+                                </select>
+                            </div>
+                        </div>
+                        <button onclick="runMetaAnalysis()" class="bg-blue-600 text-white px-6 py-2 rounded-lg hover:bg-blue-700">
+                            Run Analysis
+                        </button>
+                    </div>
+
+                    <!-- Analysis Results -->
+                    <div id="analysis-results" class="hidden">
+                        <h3 class="font-semibold text-gray-800 mb-3">Results</h3>
+                        <div id="results-content"></div>
+                    </div>
+
+                    <!-- Generate Report -->
+                    <div class="mt-6 p-4 bg-green-50 rounded-lg">
+                        <h3 class="font-semibold text-gray-800 mb-3">Generate Report</h3>
+                        <div class="flex gap-4">
+                            <button onclick="generateReport()" class="bg-green-600 text-white px-6 py-2 rounded-lg hover:bg-green-700">
+                                Generate Full Report
+                            </button>
+                            <button onclick="generatePRISMA()" class="bg-blue-600 text-white px-6 py-2 rounded-lg hover:bg-blue-700">
+                                Generate PRISMA Diagram
+                            </button>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </section>
+    </main>
+
+    <!-- New Project Modal -->
+    <div id="new-project-modal" class="modal hidden fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-50">
+        <div class="bg-white rounded-lg p-6 w-full max-w-2xl mx-4">
+            <h3 class="text-xl font-bold text-gray-800 mb-4">Create New Project</h3>
+            <form id="new-project-form">
+                <div class="mb-4">
+                    <label class="block text-gray-700 font-medium mb-2">Project Name</label>
+                    <input type="text" id="project-name" class="w-full p-3 border rounded-lg" required
+                           placeholder="e.g., SGLT2 Inhibitors in Heart Failure">
+                </div>
+                <div class="mb-4">
+                    <label class="block text-gray-700 font-medium mb-2">Research Question</label>
+                    <textarea id="research-question" class="w-full p-3 border rounded-lg h-24" required
+                              placeholder="e.g., What is the effect of SGLT2 inhibitors on cardiovascular outcomes in patients with heart failure?"></textarea>
+                </div>
+                <div class="mb-4">
+                    <label class="block text-gray-700 font-medium mb-2">Inclusion Criteria (one per line)</label>
+                    <textarea id="inclusion-criteria" class="w-full p-3 border rounded-lg h-24"
+                              placeholder="Randomized controlled trials&#10;Adult patients with heart failure&#10;SGLT2 inhibitor intervention"></textarea>
+                </div>
+                <div class="mb-4">
+                    <label class="block text-gray-700 font-medium mb-2">Exclusion Criteria (one per line)</label>
+                    <textarea id="exclusion-criteria" class="w-full p-3 border rounded-lg h-24"
+                              placeholder="Animal studies&#10;Conference abstracts only&#10;Non-English language"></textarea>
+                </div>
+                <div class="flex justify-end gap-4">
+                    <button type="button" onclick="hideNewProjectModal()" class="px-4 py-2 border rounded-lg hover:bg-gray-100">
+                        Cancel
+                    </button>
+                    <button type="submit" class="px-4 py-2 bg-blue-600 text-white rounded-lg hover:bg-blue-700">
+                        Create Project
+                    </button>
+                </div>
+            </form>
+        </div>
+    </div>
+
+    <!-- Upload PDF Modal -->
+    <div id="upload-modal" class="modal hidden fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-50">
+        <div class="bg-white rounded-lg p-6 w-full max-w-md mx-4">
+            <h3 class="text-xl font-bold text-gray-800 mb-4">Upload Study PDF</h3>
+            <form id="upload-form">
+                <div class="mb-4">
+                    <label class="block text-gray-700 font-medium mb-2">PDF File</label>
+                    <input type="file" id="pdf-file" accept=".pdf" class="w-full p-3 border rounded-lg" required>
+                </div>
+                <div class="flex justify-end gap-4">
+                    <button type="button" onclick="hideUploadModal()" class="px-4 py-2 border rounded-lg hover:bg-gray-100">
+                        Cancel
+                    </button>
+                    <button type="submit" class="px-4 py-2 bg-blue-600 text-white rounded-lg hover:bg-blue-700">
+                        Upload & Extract
+                    </button>
+                </div>
+            </form>
+        </div>
+    </div>
+
+    <!-- Loading Overlay -->
+    <div id="loading-overlay" class="hidden fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-50">
+        <div class="bg-white rounded-lg p-6 text-center">
+            <div class="animate-spin rounded-full h-12 w-12 border-b-2 border-blue-600 mx-auto mb-4"></div>
+            <p id="loading-message" class="text-gray-700">Loading...</p>
+        </div>
+    </div>
+
+    <!-- Scripts -->
+    <script src="js/app.js"></script>
+    <script src="js/search.js"></script>
+    <script src="js/screening.js"></script>
+    <script src="js/analysis.js"></script>
+</body>
+</html>
