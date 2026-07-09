@@ -33,6 +33,7 @@ async function loadScreeningProject() {
 // Load screening status
 async function loadScreeningStatus(projectId) {
     const response = await fetch(`${API_BASE}/screening/${projectId}/status`);
+    if (!response.ok) throw new Error(await apiErrorMessage(response));
     const status = await response.json();
 
     // Update stats
@@ -64,6 +65,7 @@ async function loadScreeningStatus(projectId) {
 // Load articles with filter
 async function loadArticles(projectId, filter) {
     const response = await fetch(`${API_BASE}/screening/${projectId}/articles?filter_by=${filter}&limit=50`);
+    if (!response.ok) throw new Error(await apiErrorMessage(response));
     screeningArticles = await response.json();
 
     renderArticles();
@@ -113,18 +115,21 @@ function renderArticleCard(article) {
             actionButtons = `
                 <div class="flex gap-2 mt-3">
                     <button onclick="confirmDecision(${article.id})"
-                            class="px-3 py-1 bg-green-600 text-white rounded text-sm hover:bg-green-700">
-                        Confirm
+                            class="btn-primary compact">
+                        Agree with AI
                     </button>
                     <button onclick="overrideDecision(${article.id}, 'include')"
-                            class="px-3 py-1 bg-blue-600 text-white rounded text-sm hover:bg-blue-700">
-                        Include
+                            class="btn-secondary compact">
+                        Human include
                     </button>
                     <button onclick="overrideDecision(${article.id}, 'exclude')"
-                            class="px-3 py-1 bg-red-600 text-white rounded text-sm hover:bg-red-700">
-                        Exclude
+                            class="btn-danger compact">
+                        Human exclude
                     </button>
                 </div>
+                <p class="text-xs text-gray-500 mt-2">
+                    This records one reviewer decision. A second independent API key is required for final consensus.
+                </p>
             `;
         } else {
             actionButtons = `
@@ -176,7 +181,7 @@ function renderArticleCard(article) {
             ${screening?.ai_reasoning ? `
                 <div class="mt-3 p-3 bg-yellow-50 rounded">
                     <p class="text-sm text-gray-700">
-                        <strong>AI Reasoning:</strong> ${escapeHtml(screening.ai_reasoning)}
+                        <strong>AI recommendation rationale:</strong> ${escapeHtml(screening.ai_reasoning)}
                     </p>
                     ${screening.ai_study_type ? `
                         <p class="text-sm text-gray-600 mt-1">
@@ -234,7 +239,7 @@ async function startBatchScreening() {
             }),
         });
 
-        if (!response.ok) throw new Error('Screening failed');
+        if (!response.ok) throw new Error(await apiErrorMessage(response));
 
         const result = await response.json();
 
@@ -244,7 +249,7 @@ async function startBatchScreening() {
         pollScreeningStatus(projectId);
 
     } catch (error) {
-        showToast('Error starting screening', 'error');
+        showToast(error.message || 'Error starting screening', 'error');
         console.error(error);
     } finally {
         hideLoading();
@@ -279,40 +284,55 @@ async function confirmDecision(articleId) {
             method: 'POST',
         });
 
-        if (!response.ok) throw new Error('Confirmation failed');
+        if (!response.ok) throw new Error(await apiErrorMessage(response));
 
-        showToast('Decision confirmed', 'success');
+        showToast('Reviewer decision recorded. Await independent second review.', 'success');
 
         // Refresh article
         const projectId = document.getElementById('screening-project-id').value;
         loadScreeningProject();
 
     } catch (error) {
-        showToast('Error confirming decision', 'error');
+        showToast(error.message || 'Error confirming decision', 'error');
         console.error(error);
     }
 }
 
 // Override AI decision
 async function overrideDecision(articleId, decision) {
+    const notes = await requestTextInput({
+        title: decision === 'exclude' ? 'Exclusion reason' : 'Reviewer note',
+        message: decision === 'exclude'
+            ? 'Record the exclusion reason required for audit and PRISMA accounting.'
+            : 'Optionally record the reviewer rationale for this inclusion decision.',
+        placeholder: decision === 'exclude' ? 'Wrong population, wrong design, inaccessible full text…' : 'Optional rationale',
+        required: decision === 'exclude',
+        multiline: true,
+    });
+    if (decision === 'exclude' && !notes) {
+        showToast('Exclusion reason is required.', 'error');
+        return;
+    }
+
     try {
         const response = await fetch(`${API_BASE}/screening/article/${articleId}`, {
             method: 'PUT',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({
                 user_decision: decision,
+                user_notes: notes || null,
             }),
         });
 
-        if (!response.ok) throw new Error('Override failed');
+        if (!response.ok) throw new Error(await apiErrorMessage(response));
 
-        showToast(`Article marked as ${decision}`, 'success');
+        showToast(`Reviewer decision recorded as ${decision}`, 'success');
 
         // Refresh
         loadScreeningProject();
 
     } catch (error) {
-        showToast('Error updating decision', 'error');
+        showToast(error.message || 'Error updating decision', 'error');
         console.error(error);
     }
 }
@@ -338,7 +358,7 @@ async function bulkConfirmIncludes() {
             }),
         });
 
-        if (!response.ok) throw new Error('Bulk confirm failed');
+        if (!response.ok) throw new Error(await apiErrorMessage(response));
 
         const result = await response.json();
 
@@ -346,7 +366,7 @@ async function bulkConfirmIncludes() {
         loadScreeningProject();
 
     } catch (error) {
-        showToast('Error confirming decisions', 'error');
+        showToast(error.message || 'Error confirming decisions', 'error');
         console.error(error);
     } finally {
         hideLoading();

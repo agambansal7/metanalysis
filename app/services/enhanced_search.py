@@ -242,18 +242,10 @@ class CochraneClient:
         Note: Cochrane's actual API requires institutional access.
         This is a structured implementation that can be connected to their API.
         """
-        try:
-            # Cochrane uses a different query syntax
-            # This is a placeholder - actual implementation requires API access
-            logger.info(f"Cochrane search: {query[:100]}...")
-
-            # For demonstration, return empty list
-            # Real implementation would connect to Cochrane API
-            return []
-
-        except Exception as e:
-            logger.error(f"Cochrane search error: {e}")
-            return []
+        raise RuntimeError(
+            "Enhanced Cochrane retrieval is not configured. Supply a licensed, validated "
+            "Cochrane connector before listing it in a signed protocol."
+        )
 
     async def close(self):
         await self.client.aclose()
@@ -316,11 +308,13 @@ class ClinicalTrialsClient:
                 logger.info(f"ClinicalTrials.gov: Found {len(articles)} trials")
                 return articles
 
-            return []
+            raise RuntimeError(
+                f"ClinicalTrials.gov returned HTTP {response.status_code}"
+            )
 
         except Exception as e:
             logger.error(f"ClinicalTrials.gov search error: {e}")
-            return []
+            raise RuntimeError("ClinicalTrials.gov retrieval failed") from e
 
     async def close(self):
         await self.client.aclose()
@@ -416,16 +410,20 @@ class EnhancedSearchService:
 
         # Process results into dict by database
         results_by_db = {}
+        failures = []
         for i, result in enumerate(results):
             db_name = db_names[i]
 
             if isinstance(result, Exception):
                 logger.error(f"Error searching {db_name}: {result}")
-                results_by_db[db_name] = []
+                failures.append(f"{db_name}: {result}")
             elif isinstance(result, list):
                 results_by_db[db_name] = result
             else:
-                results_by_db[db_name] = []
+                failures.append(f"{db_name}: unexpected response type")
+
+        if failures:
+            raise RuntimeError("One or more evidence sources failed: " + "; ".join(failures))
 
         return results_by_db
 
@@ -437,13 +435,15 @@ class EnhancedSearchService:
     ) -> List[Dict[str, Any]]:
         """Search PubMed."""
         try:
-            articles = await client.search(query, max_results=max_results)
+            # PubMedClient.search() returns search metadata and a PMID list.
+            # The enhanced pipeline needs fully hydrated article records.
+            articles = await client.search_and_fetch(query, max_results=max_results)
             for article in articles:
                 article["source_database"] = "pubmed"
             return articles
         except Exception as e:
             logger.error(f"PubMed search error: {e}")
-            return []
+            raise RuntimeError("PubMed retrieval failed") from e
 
     async def _search_cochrane(
         self,
@@ -459,7 +459,7 @@ class EnhancedSearchService:
             return articles
         except Exception as e:
             logger.error(f"Cochrane search error: {e}")
-            return []
+            raise RuntimeError("Cochrane retrieval failed") from e
 
     async def _search_trials(
         self,

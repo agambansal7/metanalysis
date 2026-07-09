@@ -96,6 +96,7 @@ class MetaAnalyzer:
             tf_result = trim_and_fill(effects, ses)
             pub_bias['trim_fill_adjusted_effect'] = tf_result['adjusted_effect']
             pub_bias['trim_fill_studies_imputed'] = tf_result['imputed_count']
+            pub_bias['trim_fill_note'] = tf_result.get('note')
         else:
             pub_bias['note'] = "Insufficient studies for publication bias tests (need 10+)"
 
@@ -115,10 +116,10 @@ class MetaAnalyzer:
         prediction_interval = None
         if model == "random" and heterogeneity.get('tau_squared', 0) > 0:
             k = len(effects)
-            if k > 2:
+            if k >= 5:
                 tau_sq = heterogeneity['tau_squared']
                 se_pooled = pooled_result['se']
-                t_crit = stats.t.ppf(0.975, k - 2)
+                t_crit = stats.t.ppf(0.975, k - 1)
                 pi_width = t_crit * np.sqrt(tau_sq + se_pooled ** 2)
                 prediction_interval = {
                     'lower': pooled_result['effect'] - pi_width,
@@ -138,6 +139,7 @@ class MetaAnalyzer:
             'pooled_effect_ci_upper': pooled_result['ci_upper'],
             'pooled_effect_p_value': pooled_result['p_value'],
             'pooled_effect_z': pooled_result.get('z'),
+            'inference_method': pooled_result.get('inference_method'),
 
             # Heterogeneity
             'q_statistic': heterogeneity['q'],

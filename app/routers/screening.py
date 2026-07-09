@@ -2,20 +2,22 @@
 Article screening API endpoints.
 """
 
-from datetime import datetime
 from typing import List, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, BackgroundTasks
 from sqlalchemy.orm import Session
 
-from app.models.database import Article, Project, Screening, get_db
+from app.models.database import Article, Project, Screening, get_db, utcnow
 from app.models.schemas import (
     ArticleWithScreening,
     BatchScreenRequest,
     ScreeningCreate,
     ScreeningResponse,
     ScreeningUpdate,
+    ReviewDecisionCreate,
 )
+from app.security import Principal, require_api_key
+from app.routers.governance import submit_review_decision
 from app.services.screening_service import ScreeningService
 
 router = APIRouter()
@@ -140,7 +142,7 @@ async def _run_batch_screening(
                     existing.ai_study_type = result.get("ai_study_type")
                     existing.ai_relevant_criteria = result.get("ai_relevant_criteria")
                     existing.ai_red_flags = result.get("ai_red_flags")
-                    existing.final_decision = result.get("final_decision")
+                    # Preserve human decisions; AI output is advisory only.
                 else:
                     # Create new
                     screening = Screening(
@@ -151,7 +153,7 @@ async def _run_batch_screening(
                         ai_study_type=result.get("ai_study_type"),
                         ai_relevant_criteria=result.get("ai_relevant_criteria"),
                         ai_red_flags=result.get("ai_red_flags"),
-                        final_decision=result.get("final_decision"),
+                        final_decision=None,
                     )
                     db.add(screening)
 
@@ -346,8 +348,8 @@ async def screen_single_article(
         existing.ai_study_type = result.get("ai_study_type")
         existing.ai_relevant_criteria = result.get("ai_relevant_criteria")
         existing.ai_red_flags = result.get("ai_red_flags")
-        existing.final_decision = result.get("final_decision")
-        existing.screened_at = datetime.utcnow()
+        # Preserve human decisions; AI output is advisory only.
+        existing.screened_at = utcnow()
         db.commit()
         db.refresh(existing)
         return existing
@@ -360,8 +362,8 @@ async def screen_single_article(
             ai_study_type=result.get("ai_study_type"),
             ai_relevant_criteria=result.get("ai_relevant_criteria"),
             ai_red_flags=result.get("ai_red_flags"),
-            final_decision=result.get("final_decision"),
-            screened_at=datetime.utcnow(),
+            final_decision=None,
+            screened_at=utcnow(),
         )
         db.add(screening)
         db.commit()
@@ -373,9 +375,10 @@ async def screen_single_article(
 async def update_screening(
     article_id: int,
     update: ScreeningUpdate,
+    principal: Principal = Depends(require_api_key),
     db: Session = Depends(get_db),
 ):
-    """Update screening decision (user override)."""
+    """Record one independent human title/abstract decision."""
     screening = db.query(Screening).filter(
         Screening.article_id == article_id
     ).first()
@@ -383,12 +386,19 @@ async def update_screening(
     if not screening:
         raise HTTPException(status_code=404, detail="Screening not found")
 
-    screening.user_decision = update.user_decision
-    screening.user_notes = update.user_notes
-    screening.final_decision = update.user_decision  # User overrides AI
-    screening.reviewed_at = datetime.utcnow()
-
-    db.commit()
+    article = db.query(Article).filter(Article.id == article_id).first()
+    await submit_review_decision(
+        project_id=article.project_id,
+        article_id=article_id,
+        request=ReviewDecisionCreate(
+            stage="title_abstract",
+            decision=update.user_decision,
+            exclusion_reason=(update.user_notes if update.user_decision == "exclude" else None),
+            notes=update.user_notes,
+        ),
+        principal=principal,
+        db=db,
+    )
     db.refresh(screening)
 
     return screening
@@ -397,9 +407,10 @@ async def update_screening(
 @router.post("/article/{article_id}/confirm")
 async def confirm_ai_decision(
     article_id: int,
+    principal: Principal = Depends(require_api_key),
     db: Session = Depends(get_db),
 ):
-    """Confirm the AI screening decision."""
+    """Record one human review agreeing with the AI recommendation."""
     screening = db.query(Screening).filter(
         Screening.article_id == article_id
     ).first()
@@ -407,12 +418,24 @@ async def confirm_ai_decision(
     if not screening:
         raise HTTPException(status_code=404, detail="Screening not found")
 
-    # Confirm AI decision
-    screening.user_decision = screening.ai_decision
-    screening.final_decision = screening.ai_decision
-    screening.reviewed_at = datetime.utcnow()
-
-    db.commit()
+    if screening.ai_decision not in {"include", "exclude"}:
+        raise HTTPException(status_code=422, detail="AI recommendation is not confirmable")
+    article = db.query(Article).filter(Article.id == article_id).first()
+    await submit_review_decision(
+        project_id=article.project_id,
+        article_id=article_id,
+        request=ReviewDecisionCreate(
+            stage="title_abstract",
+            decision=screening.ai_decision,
+            exclusion_reason=(
+                screening.ai_reasoning if screening.ai_decision == "exclude" else None
+            ),
+            notes="Human reviewer confirmed the AI recommendation.",
+        ),
+        principal=principal,
+        db=db,
+    )
+    db.refresh(screening)
 
     return {"message": "Decision confirmed", "final_decision": screening.final_decision}
 
@@ -425,30 +448,16 @@ async def bulk_confirm_decisions(
     db: Session = Depends(get_db),
 ):
     """
-    Bulk confirm AI decisions meeting criteria.
+    Bulk confirmation is disabled because it bypasses independent record-level review.
 
     Args:
         decision_type: Which AI decisions to confirm (include/exclude)
         min_confidence: Minimum confidence threshold
     """
-    screenings = db.query(Screening).join(Article).filter(
-        Article.project_id == project_id,
-        Screening.ai_decision == decision_type,
-        Screening.ai_confidence >= min_confidence,
-        Screening.final_decision.is_(None),
-    ).all()
-
-    confirmed = 0
-    for screening in screenings:
-        screening.user_decision = screening.ai_decision
-        screening.final_decision = screening.ai_decision
-        screening.reviewed_at = datetime.utcnow()
-        confirmed += 1
-
-    db.commit()
-
-    return {
-        "confirmed": confirmed,
-        "decision_type": decision_type,
-        "min_confidence": min_confidence,
-    }
+    raise HTTPException(
+        status_code=410,
+        detail=(
+            "Bulk AI confirmation is disabled. Submit record-level decisions from two "
+            "independent reviewer credentials."
+        ),
+    )

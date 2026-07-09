@@ -4,13 +4,15 @@ Application configuration and settings.
 
 from functools import lru_cache
 from pathlib import Path
-from typing import Optional
+from typing import List, Optional
 
-from pydantic_settings import BaseSettings
+from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
 class Settings(BaseSettings):
     """Application settings loaded from environment variables."""
+
+    model_config = SettingsConfigDict(env_file=".env", env_file_encoding="utf-8")
 
     # API Keys
     anthropic_api_key: str
@@ -25,6 +27,11 @@ class Settings(BaseSettings):
     # Application
     debug: bool = False
     log_level: str = "INFO"
+    allowed_origins: List[str] = ["http://127.0.0.1:8000", "http://localhost:8000"]
+    app_api_keys: str = ""
+    enable_experimental_methods: bool = False
+    enable_ai_narrative_drafts: bool = False
+    max_upload_bytes: int = 50 * 1024 * 1024
 
     # Rate limiting (PubMed: 10/sec with API key, 3/sec without)
     pubmed_requests_per_second: int = 10  # Assumes API key; PubMedClient adjusts if missing
@@ -43,11 +50,6 @@ class Settings(BaseSettings):
     # Screening thresholds
     auto_include_confidence: int = 70
     auto_exclude_confidence: int = 90
-
-    class Config:
-        env_file = ".env"
-        env_file_encoding = "utf-8"
-
 
 @lru_cache()
 def get_settings() -> Settings:

@@ -6,13 +6,14 @@ import logging
 from contextlib import asynccontextmanager
 from pathlib import Path
 
-from fastapi import FastAPI
+from fastapi import Depends, FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
 
 from app.config import get_settings
-from app.models.database import create_tables, get_engine
-from app.routers import analysis, projects, reports, screening, search, studies
+from app.models.database import run_migrations
+from app.routers import analysis, governance, projects, reports, screening, search, studies
+from app.security import require_api_key
 
 # Configure logging
 settings = get_settings()
@@ -34,9 +35,9 @@ async def lifespan(app: FastAPI):
     settings.output_dir.mkdir(parents=True, exist_ok=True)
     Path("data").mkdir(parents=True, exist_ok=True)
 
-    # Initialize database
-    create_tables()
-    logger.info("Database initialized")
+    # Upgrade schema before accepting traffic; startup fails if migration fails.
+    run_migrations()
+    logger.info("Database migrations complete")
 
     yield
 
@@ -48,13 +49,10 @@ async def lifespan(app: FastAPI):
 app = FastAPI(
     title="AI Systematic Review & Meta-Analysis System",
     description="""
-    A fully automated end-to-end systematic review platform that:
-    - Generates search strategies from research questions using Claude AI
-    - Searches PubMed/Cochrane and ranks results by relevance
-    - Performs AI-powered title/abstract screening
-    - Extracts data from uploaded PDFs
-    - Runs statistical meta-analysis
-    - Generates PRISMA-compliant reports
+    An auditable, human-governed evidence-synthesis platform. AI outputs are
+    advisory. Signed protocols, independent dual review, source-linked data
+    verification, pre-specified analyses, and deterministic reports are enforced
+    before publication output can be generated.
     """,
     version="1.0.0",
     lifespan=lifespan,
@@ -63,19 +61,28 @@ app = FastAPI(
 # Add CORS middleware
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"],
+    allow_origins=settings.allowed_origins,
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
 )
 
 # Include routers
-app.include_router(projects.router, prefix="/api/projects", tags=["Projects"])
-app.include_router(search.router, prefix="/api/search", tags=["Search"])
-app.include_router(screening.router, prefix="/api/screening", tags=["Screening"])
-app.include_router(studies.router, prefix="/api/studies", tags=["Studies"])
-app.include_router(analysis.router, prefix="/api/analysis", tags=["Analysis"])
-app.include_router(reports.router, prefix="/api/reports", tags=["Reports"])
+protected = [Depends(require_api_key)]
+app.include_router(projects.router, prefix="/api/projects", tags=["Projects"], dependencies=protected)
+app.include_router(search.router, prefix="/api/search", tags=["Search"], dependencies=protected)
+app.include_router(
+    screening.router, prefix="/api/screening", tags=["Screening"], dependencies=protected
+)
+app.include_router(studies.router, prefix="/api/studies", tags=["Studies"], dependencies=protected)
+app.include_router(analysis.router, prefix="/api/analysis", tags=["Analysis"], dependencies=protected)
+app.include_router(reports.router, prefix="/api/reports", tags=["Reports"], dependencies=protected)
+app.include_router(
+    governance.router,
+    prefix="/api/governance",
+    tags=["Governance"],
+    dependencies=protected,
+)
 
 # Mount static files for frontend
 frontend_path = Path(__file__).parent.parent / "frontend"

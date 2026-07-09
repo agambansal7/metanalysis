@@ -50,6 +50,9 @@ outputs/
 
 # Cache
 .pytest_cache/
+.coverage
+coverage.xml
+htmlcov/
 .cache/
 *.pyc
 

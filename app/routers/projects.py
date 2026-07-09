@@ -7,7 +7,7 @@ from typing import List
 from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.orm import Session
 
-from app.models.database import Project, get_db
+from app.models.database import Project, ProtocolVersion, get_db
 from app.models.schemas import (
     ProjectCreate,
     ProjectResponse,
@@ -18,6 +18,8 @@ from app.models.schemas import (
 )
 from app.services.search_strategy import SearchStrategyGenerator
 from app.services.question_validator import QuestionValidatorService
+from app.security import Principal, require_api_key
+from app.services.governance import append_audit_event, content_digest, latest_signed_protocol
 
 router = APIRouter()
 
@@ -25,6 +27,7 @@ router = APIRouter()
 @router.post("/", response_model=ProjectResponse)
 async def create_project(
     project: ProjectCreate,
+    principal: Principal = Depends(require_api_key),
     db: Session = Depends(get_db),
 ):
     """
@@ -46,6 +49,40 @@ async def create_project(
     )
 
     db.add(db_project)
+    db.flush()
+
+    protocol_content = {
+        "review_question": project.research_question,
+        "eligibility_criteria": {
+            "inclusion": project.inclusion_criteria or [],
+            "exclusion": project.exclusion_criteria or [],
+        },
+        "information_sources": [],
+        "search_strategy": {},
+        "outcomes": [],
+        "analysis_plan": {},
+        "risk_of_bias_plan": {},
+        "certainty_plan": {},
+    }
+    protocol = ProtocolVersion(
+        project_id=db_project.id,
+        version=1,
+        status="draft",
+        content=protocol_content,
+        content_sha256=content_digest(protocol_content),
+        created_by=principal.subject,
+    )
+    db.add(protocol)
+    db.flush()
+    append_audit_event(
+        db,
+        project_id=db_project.id,
+        actor_id=principal.subject,
+        event_type="project.created",
+        entity_type="project",
+        entity_id=db_project.id,
+        payload={"name": db_project.name, "protocol_version": 1},
+    )
     db.commit()
     db.refresh(db_project)
 
@@ -87,6 +124,20 @@ async def update_project(
         raise HTTPException(status_code=404, detail="Project not found")
 
     update_data = project_update.model_dump(exclude_unset=True)
+    protocol_controlled = {
+        "research_question",
+        "review_type",
+        "inclusion_criteria",
+        "exclusion_criteria",
+    }
+    if latest_signed_protocol(db, project_id) and protocol_controlled.intersection(update_data):
+        raise HTTPException(
+            status_code=409,
+            detail=(
+                "Protocol-controlled fields cannot be edited after signing; create and sign "
+                "an amended protocol version with a reason."
+            ),
+        )
     for key, value in update_data.items():
         setattr(project, key, value)
 

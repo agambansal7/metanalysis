@@ -27,6 +27,7 @@ def create_forest_plot(
     output_path: Optional[str] = None,
     show_weights: bool = True,
     null_effect: float = 0,
+    effects_are_log_ratios: bool = False,
 ) -> str:
     """
     Create a forest plot for meta-analysis results.
@@ -61,6 +62,8 @@ def create_forest_plot(
         effect = study.get('effect', 0)
         ci_lower = study.get('ci_lower', effect - 0.5)
         ci_upper = study.get('ci_upper', effect + 0.5)
+        if effects_are_log_ratios:
+            effect, ci_lower, ci_upper = np.exp([effect, ci_lower, ci_upper])
         weight = study.get('weight', 5)
 
         # Scale marker size by weight
@@ -90,6 +93,10 @@ def create_forest_plot(
     # Plot pooled effect (diamond)
     y_pooled = 0
     diamond_height = 0.3
+    if effects_are_log_ratios:
+        pooled_ci_lower, pooled_effect, pooled_ci_upper = np.exp(
+            [pooled_ci_lower, pooled_effect, pooled_ci_upper]
+        )
     diamond_x = [pooled_ci_lower, pooled_effect, pooled_ci_upper, pooled_effect]
     diamond_y = [y_pooled, y_pooled + diamond_height, y_pooled, y_pooled - diamond_height]
     ax.fill(diamond_x, diamond_y, color='darkred', zorder=5)
@@ -107,9 +114,14 @@ def create_forest_plot(
     ax.axvline(x=null_effect, color='gray', linestyle='--', linewidth=1, zorder=1)
 
     # Set axis limits and labels
-    all_values = [s.get('ci_lower', 0) for s in study_results] + \
-                 [s.get('ci_upper', 0) for s in study_results] + \
-                 [pooled_ci_lower, pooled_ci_upper]
+    if effects_are_log_ratios:
+        all_values = [np.exp(s.get('ci_lower', 0)) for s in study_results] + \
+                     [np.exp(s.get('ci_upper', 0)) for s in study_results] + \
+                     [pooled_ci_lower, pooled_ci_upper]
+    else:
+        all_values = [s.get('ci_lower', 0) for s in study_results] + \
+                     [s.get('ci_upper', 0) for s in study_results] + \
+                     [pooled_ci_lower, pooled_ci_upper]
     x_margin = (max(all_values) - min(all_values)) * 0.1
     ax.set_xlim(min(all_values) - x_margin, max(all_values) + x_margin)
     ax.set_ylim(-1, n_studies + 1)
@@ -269,13 +281,19 @@ def create_prisma_diagram(
     total_identified = sum(identification.values()) if isinstance(identification, dict) else prisma_data.get('total_identified', 0)
     pubmed_n = identification.get('pubmed', 0) if isinstance(identification, dict) else total_identified
     cochrane_n = identification.get('cochrane', 0) if isinstance(identification, dict) else 0
+    other_n = (
+        sum(value for key, value in identification.items() if key not in {'pubmed', 'cochrane'})
+        if isinstance(identification, dict) else 0
+    )
 
     duplicates = prisma_data.get('duplicates_removed', 0)
+    records_imported = prisma_data.get('records_imported', total_identified)
     screened = prisma_data.get('screened', 0)
     excluded_screening = prisma_data.get('excluded_screening', 0)
     full_text = prisma_data.get('full_text_assessed', 0)
     excluded_full_text = prisma_data.get('excluded_full_text', 0)
     included = prisma_data.get('included', 0)
+    included_meta = prisma_data.get('included_in_meta_analysis', included)
 
     # Box dimensions
     box_w = 28
@@ -290,7 +308,7 @@ def create_prisma_diagram(
     draw_box(10, 85, box_w, box_h,
              f"Records from PubMed\n(n = {pubmed_n})")
     draw_box(62, 85, box_w, box_h,
-             f"Records from Cochrane\n(n = {cochrane_n})")
+             f"Records from Cochrane/other\n(n = {cochrane_n + other_n})")
 
     # Arrows down to duplicates
     draw_arrow(24, 85, 40, 78)
@@ -298,7 +316,7 @@ def create_prisma_diagram(
 
     # Duplicates removed
     draw_box(35, 70, 30, box_h,
-             f"Records after duplicates removed\n(n = {total_identified - duplicates})")
+             f"Imported records after duplicates removed\n(n = {records_imported - duplicates})")
 
     # SCREENING
     ax.text(50, 66, 'SCREENING', ha='center', fontsize=12, fontweight='bold')
@@ -341,7 +359,8 @@ def create_prisma_diagram(
 
     # Included studies
     draw_box(35, 18, 30, 10,
-             f"Studies included in\nquantitative synthesis\n(meta-analysis)\n(n = {included})")
+             f"Reports included in review (n = {included})\n"
+             f"Studies included in meta-analysis (n = {included_meta})")
 
     # Title
     ax.text(50, 2, 'PRISMA Flow Diagram', ha='center', fontsize=14, fontweight='bold')

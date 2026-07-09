@@ -79,15 +79,15 @@ class TestScreeningService:
             from app.services.screening_service import ScreeningService
             return ScreeningService()
 
-    def test_determine_final_decision_high_confidence_include(self, service):
-        """Test auto-include with high confidence."""
+    def test_high_confidence_include_still_requires_human_review(self, service):
+        """AI confidence must never become a final eligibility decision."""
         decision = service._determine_final_decision("include", 85)
-        assert decision == "include"
+        assert decision is None
 
-    def test_determine_final_decision_high_confidence_exclude(self, service):
-        """Test auto-exclude with very high confidence."""
+    def test_high_confidence_exclude_still_requires_human_review(self, service):
+        """High-confidence exclusions still require human review."""
         decision = service._determine_final_decision("exclude", 95)
-        assert decision == "exclude"
+        assert decision is None
 
     def test_determine_final_decision_low_confidence_needs_review(self, service):
         """Test low confidence requires review."""

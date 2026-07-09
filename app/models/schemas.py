@@ -3,9 +3,9 @@ Pydantic schemas for API request/response validation.
 """
 
 from datetime import datetime
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Literal, Optional
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 
 
 # ============== Project Schemas ==============
@@ -59,8 +59,7 @@ class ProjectResponse(BaseModel):
     created_at: datetime
     updated_at: datetime
 
-    class Config:
-        from_attributes = True
+    model_config = ConfigDict(from_attributes=True)
 
 
 # ============== Search Schemas ==============
@@ -106,8 +105,7 @@ class SearchResponse(BaseModel):
     keywords: Optional[Dict[str, List[str]]]
     created_at: datetime
 
-    class Config:
-        from_attributes = True
+    model_config = ConfigDict(from_attributes=True)
 
 
 class ExecuteSearchRequest(BaseModel):
@@ -157,8 +155,7 @@ class ArticleResponse(BaseModel):
     is_duplicate: bool
     created_at: datetime
 
-    class Config:
-        from_attributes = True
+    model_config = ConfigDict(from_attributes=True)
 
 
 class ArticleWithScreening(ArticleResponse):
@@ -214,8 +211,76 @@ class ScreeningResponse(BaseModel):
     screened_at: datetime
     reviewed_at: Optional[datetime]
 
-    class Config:
-        from_attributes = True
+    model_config = ConfigDict(from_attributes=True)
+
+
+# ============== Protocol and Human Review Governance ==============
+
+
+class ProtocolVersionCreate(BaseModel):
+    """Create a new immutable-on-signing protocol version."""
+
+    content: Dict[str, Any]
+    amendment_reason: Optional[str] = None
+
+
+class ProtocolVersionResponse(BaseModel):
+    id: int
+    project_id: int
+    version: int
+    status: str
+    content: Dict[str, Any]
+    content_sha256: str
+    amendment_reason: Optional[str]
+    created_by: str
+    created_at: datetime
+    signed_by: Optional[str]
+    signed_at: Optional[datetime]
+
+    model_config = ConfigDict(from_attributes=True)
+
+
+class ReviewDecisionCreate(BaseModel):
+    stage: str = Field(..., pattern="^(title_abstract|full_text)$")
+    decision: str = Field(..., pattern="^(include|exclude)$")
+    exclusion_reason: Optional[str] = Field(None, max_length=500)
+    notes: Optional[str] = None
+
+
+class ReviewDecisionResponse(BaseModel):
+    id: int
+    project_id: int
+    article_id: int
+    stage: str
+    reviewer_id: str
+    decision: str
+    exclusion_reason: Optional[str]
+    notes: Optional[str]
+    created_at: datetime
+
+    model_config = ConfigDict(from_attributes=True)
+
+
+class AdjudicationCreate(BaseModel):
+    stage: str = Field(..., pattern="^(title_abstract|full_text)$")
+    decision: str = Field(..., pattern="^(include|exclude)$")
+    exclusion_reason: Optional[str] = Field(None, max_length=500)
+    rationale: str = Field(..., min_length=3)
+
+
+class AuditEventResponse(BaseModel):
+    id: int
+    project_id: int
+    actor_id: str
+    event_type: str
+    entity_type: str
+    entity_id: str
+    payload: Dict[str, Any]
+    previous_hash: Optional[str]
+    event_hash: str
+    created_at: datetime
+
+    model_config = ConfigDict(from_attributes=True)
 
 
 class BatchScreenRequest(BaseModel):
@@ -275,9 +340,6 @@ class StudyUpdate(BaseModel):
     rob_overall: Optional[str] = None
     rob_notes: Optional[str] = None
 
-    extraction_verified: Optional[bool] = None
-
-
 class StudyResponse(BaseModel):
     """Schema for study response."""
 
@@ -285,6 +347,7 @@ class StudyResponse(BaseModel):
     project_id: int
     article_id: Optional[int]
     pdf_filename: Optional[str]
+    pdf_sha256: Optional[str]
 
     first_author: Optional[str]
     year: Optional[int]
@@ -324,8 +387,24 @@ class StudyResponse(BaseModel):
 
     outcomes: List["OutcomeResponse"] = []
 
-    class Config:
-        from_attributes = True
+    model_config = ConfigDict(from_attributes=True)
+
+
+class EvidenceSourceCreate(BaseModel):
+    field_path: str = Field(..., min_length=3, max_length=300)
+    value: Any
+    page_number: int = Field(..., ge=1)
+    source_quote: str = Field(..., min_length=3)
+
+
+class ExtractionVerificationCreate(BaseModel):
+    decision: str = Field(..., pattern="^(approve|reject)$")
+    notes: Optional[str] = None
+
+
+class ExtractionAdjudicationCreate(BaseModel):
+    decision: str = Field(..., pattern="^(approve|reject)$")
+    rationale: str = Field(..., min_length=3)
 
 
 # ============== Outcome Schemas ==============
@@ -453,8 +532,7 @@ class OutcomeResponse(BaseModel):
 
     created_at: datetime
 
-    class Config:
-        from_attributes = True
+    model_config = ConfigDict(from_attributes=True)
 
 
 # ============== Analysis Schemas ==============
@@ -509,8 +587,7 @@ class AnalysisResponse(BaseModel):
 
     created_at: datetime
 
-    class Config:
-        from_attributes = True
+    model_config = ConfigDict(from_attributes=True)
 
 
 # ============== Report Schemas ==============
@@ -538,7 +615,7 @@ class ReportRequest(BaseModel):
     include_prisma: bool = True
     include_forest_plots: bool = True
     include_tables: bool = True
-    format: str = Field(default="docx", pattern="^(docx|pdf|html)$")
+    format: Literal["docx"] = "docx"
 
 
 class ReportResponse(BaseModel):
@@ -601,7 +678,7 @@ class EnhancedSearchRequest(BaseModel):
     """Request for enhanced literature search."""
 
     project_id: int
-    databases: List[str] = Field(
+    databases: List[Literal["pubmed", "cochrane", "clinicaltrials"]] = Field(
         default=["pubmed"],
         description="Databases to search. PubMed is the primary source for medical systematic reviews."
     )
@@ -779,7 +856,7 @@ class EnhancedReportRequest(BaseModel):
         pattern="^(apa|vancouver|harvard)$"
     )
     include_structured_abstract: bool = True
-    format: str = Field(default="docx", pattern="^(docx|pdf|html)$")
+    format: Literal["docx"] = "docx"
 
 
 class EnhancedReportResponse(BaseModel):

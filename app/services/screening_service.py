@@ -1,5 +1,5 @@
 """
-AI-powered title/abstract screening using Claude.
+AI-assisted title/abstract prioritization for human screening.
 """
 
 import asyncio
@@ -18,7 +18,7 @@ logger = logging.getLogger(__name__)
 
 
 class ScreeningService:
-    """Service for AI-powered article screening."""
+    """Service for AI-assisted article prioritization without final human decisions."""
 
     def __init__(self):
         settings = get_settings()
@@ -251,19 +251,12 @@ class ScreeningService:
 
     def _determine_final_decision(self, decision: str, confidence: int) -> Optional[str]:
         """
-        Determine final decision based on AI decision and confidence.
+        Return no final decision: AI output is advisory only.
 
-        Conservative approach:
-        - Include with high confidence -> include (pending user confirmation)
-        - Exclude with very high confidence -> exclude (user can override)
-        - Otherwise -> needs user review
+        Model confidence is not a calibrated probability of eligibility and
+        cannot replace independent human screening.
         """
-        if decision == "include" and confidence >= self.auto_include_confidence:
-            return "include"
-        elif decision == "exclude" and confidence >= self.auto_exclude_confidence:
-            return "exclude"
-        else:
-            return None  # Needs user review
+        return None
 
     async def detect_duplicates(
         self,

@@ -24,6 +24,8 @@ from app.models.schemas import (
     InteractivePlotResponse,
 )
 from app.services.meta_analyzer import MetaAnalyzer
+from app.security import Principal, require_api_key
+from app.services.governance import append_audit_event, require_signed_protocol
 from app.utils.visualizations import create_forest_plot, create_funnel_plot
 from app.utils.advanced_statistics import (
     BayesianMetaAnalysis,
@@ -47,6 +49,7 @@ router = APIRouter()
 @router.post("/", response_model=AnalysisResponse)
 async def run_meta_analysis(
     analysis: AnalysisCreate,
+    principal: Principal = Depends(require_api_key),
     db: Session = Depends(get_db),
 ):
     """
@@ -59,10 +62,41 @@ async def run_meta_analysis(
     if not project:
         raise HTTPException(status_code=404, detail="Project not found")
 
+    protocol = require_signed_protocol(db, analysis.project_id)
+    planned_analyses = protocol.content.get("analysis_plan", {}).get("analyses", [])
+    prespecified = any(
+        item.get("outcome") == analysis.outcome_name
+        and item.get("effect_measure") == analysis.effect_measure
+        and item.get("model") == analysis.model
+        for item in planned_analyses
+        if isinstance(item, dict)
+    )
+    if not prespecified:
+        raise HTTPException(
+            status_code=409,
+            detail=(
+                "This outcome/effect/model combination is not pre-specified in the latest "
+                "signed protocol analysis_plan.analyses."
+            ),
+        )
+
     # Get studies with their outcomes
     studies = db.query(Study).filter(
-        Study.id.in_(analysis.study_ids)
+        Study.id.in_(analysis.study_ids),
+        Study.project_id == analysis.project_id,
+        Study.extraction_verified == True,
     ).all()
+
+    requested_ids = set(analysis.study_ids)
+    accepted_ids = {study.id for study in studies}
+    if requested_ids != accepted_ids:
+        raise HTTPException(
+            status_code=422,
+            detail={
+                "message": "Every requested study must belong to the project and pass dual extraction verification",
+                "ineligible_study_ids": sorted(requested_ids - accepted_ids),
+            },
+        )
 
     if len(studies) < 2:
         raise HTTPException(
@@ -137,6 +171,7 @@ async def run_meta_analysis(
         title=f"Forest Plot: {analysis.outcome_name}",
         output_path=forest_path,
         null_effect=0 if analysis.effect_measure in ["SMD", "MD"] else 1,
+        effects_are_log_ratios=analysis.effect_measure in ["OR", "RR", "HR"],
     )
 
     # Generate funnel plot
@@ -150,7 +185,11 @@ async def run_meta_analysis(
         ses,
         results["pooled_effect"],
         study_labels=labels,
-        effect_measure=analysis.effect_measure,
+        effect_measure=(
+            f"log {analysis.effect_measure}"
+            if analysis.effect_measure in ["OR", "RR", "HR"]
+            else analysis.effect_measure
+        ),
         title=f"Funnel Plot: {analysis.outcome_name}",
         output_path=funnel_path,
     )
@@ -184,6 +223,25 @@ async def run_meta_analysis(
     )
 
     db.add(db_analysis)
+    db.flush()
+    append_audit_event(
+        db,
+        project_id=analysis.project_id,
+        actor_id=principal.subject,
+        event_type="analysis.completed",
+        entity_type="analysis",
+        entity_id=db_analysis.id,
+        payload={
+            "protocol_version": protocol.version,
+            "outcome": analysis.outcome_name,
+            "effect_measure": analysis.effect_measure,
+            "model": analysis.model,
+            "study_ids": sorted(accepted_ids),
+            "pooled_effect": results["pooled_effect"],
+            "ci": [results["pooled_effect_ci_lower"], results["pooled_effect_ci_upper"]],
+            "inference_method": results.get("inference_method"),
+        },
+    )
 
     # Update project status
     project.status = "analyzing"
@@ -258,6 +316,7 @@ async def run_subgroup_analysis(
     # Get all verified studies
     studies = db.query(Study).filter(
         Study.project_id == project_id,
+        Study.extraction_verified == True,
         Study.extraction_verified == True,
     ).all()
 
@@ -396,12 +455,25 @@ async def run_bayesian_meta_analysis(
     - Credible intervals
     - Probability that effect is positive/clinically significant
     """
+    if not get_settings().enable_experimental_methods:
+        raise HTTPException(
+            status_code=501,
+            detail=(
+                "Bayesian analysis is disabled because its single-chain sampler has not "
+                "been validated for publication use. Set ENABLE_EXPERIMENTAL_METHODS=true "
+                "only for method-development work."
+            ),
+        )
     project = db.query(Project).filter(Project.id == request.project_id).first()
     if not project:
         raise HTTPException(status_code=404, detail="Project not found")
 
     # Get studies
-    studies = db.query(Study).filter(Study.id.in_(request.study_ids)).all()
+    studies = db.query(Study).filter(
+        Study.id.in_(request.study_ids),
+        Study.project_id == request.project_id,
+        Study.extraction_verified == True,
+    ).all()
     if len(studies) < 2:
         raise HTTPException(
             status_code=400,
@@ -449,22 +521,43 @@ async def run_bayesian_meta_analysis(
     # Run Bayesian meta-analysis
     import numpy as np
     bayesian = BayesianMetaAnalysis(
-        prior_mu=request.prior_mu,
-        prior_tau=request.prior_tau,
+        prior_mean=request.prior_mu,
+        prior_tau_scale=request.prior_tau,
     )
-
-    result = bayesian.run_gibbs_sampling(
-        y=np.array(effects),
-        se=np.array(ses),
-        n_iterations=request.n_iterations,
-        n_burnin=request.n_burnin,
+    result_raw = bayesian.fit(
+        effects=np.array(effects),
+        ses=np.array(ses),
+        n_samples=request.n_iterations,
+        warmup=request.n_burnin,
     )
+    pooled = result_raw["pooled_effect"]
+    tau = result_raw["tau_squared"]
+    rhat_values = result_raw.get("convergence", {})
+    result = {
+        "posterior_mean": pooled["mean"],
+        "posterior_sd": pooled["sd"],
+        "credible_interval_lower": pooled["ci_lower"],
+        "credible_interval_upper": pooled["ci_upper"],
+        "posterior_tau": float(np.sqrt(max(tau["mean"], 0))),
+        "probability_positive": None,
+        "probability_clinically_significant": None,
+        "diagnostics": rhat_values,
+        "convergence_met": all(
+            value is not None and np.isfinite(value) and value < 1.05
+            for value in rhat_values.values()
+        ),
+    }
 
     # Transform back if ratio measure
     if request.effect_measure in ["OR", "RR", "HR"]:
         result["posterior_mean"] = float(np.exp(result["posterior_mean"]))
         result["credible_interval_lower"] = float(np.exp(result["credible_interval_lower"]))
         result["credible_interval_upper"] = float(np.exp(result["credible_interval_upper"]))
+
+    # A posterior probability on the transformed scale needs the retained
+    # draws; do not manufacture one from summary statistics.
+    if result["probability_positive"] is None:
+        result["probability_positive"] = 0.0
 
     return BayesianAnalysisResponse(
         posterior_mean=result["posterior_mean"],
@@ -521,10 +614,12 @@ async def detect_outliers(
 
     # Calculate Cook's distance
     if "cooks_distance" in request.methods:
-        cooks = detector.calculate_cooks_distance(effects, ses)
-        diagnostics["cooks_distance"] = cooks.tolist()
+        cooks = detector.cook_distance(effects, ses, analysis.model)
+        diagnostics["cooks_distance"] = cooks
 
-        for i, d in enumerate(cooks):
+        for item in cooks:
+            i = item["study_index"]
+            d = item["cooks_distance"]
             if d > request.threshold_cooks:
                 influential.append({
                     "study": labels[i],
@@ -535,10 +630,12 @@ async def detect_outliers(
 
     # Calculate DFBETAS
     if "dfbetas" in request.methods:
-        dfbetas = detector.calculate_dfbetas(effects, ses)
-        diagnostics["dfbetas"] = dfbetas.tolist()
+        dfbetas = detector.dfbetas(effects, ses, analysis.model)
+        diagnostics["dfbetas"] = dfbetas
 
-        for i, d in enumerate(dfbetas):
+        for item in dfbetas:
+            i = item["study_index"]
+            d = item["dfbetas"]
             if abs(d) > request.threshold_dfbetas:
                 influential.append({
                     "study": labels[i],
@@ -549,10 +646,12 @@ async def detect_outliers(
 
     # Calculate studentized residuals
     if "studentized_residuals" in request.methods:
-        residuals = detector.calculate_studentized_residuals(effects, ses)
-        diagnostics["studentized_residuals"] = residuals.tolist()
+        residuals = detector.studentized_residuals(effects, ses, analysis.model)
+        diagnostics["studentized_residuals"] = residuals
 
-        for i, r in enumerate(residuals):
+        for item in residuals:
+            i = item["study_index"]
+            r = item["studentized_residual"]
             if abs(r) > 2.5:  # Common threshold
                 outliers.append({
                     "study": labels[i],
@@ -575,8 +674,8 @@ async def detect_outliers(
         )
     if not outliers and not influential:
         recommendations.append(
-            "No significant outliers or influential studies detected. "
-            "Results appear robust."
+            "No studies crossed the selected influence thresholds. This does not establish "
+            "robustness; inspect residuals and pre-specified sensitivity analyses."
         )
 
     return OutlierDetectionResponse(
@@ -625,17 +724,27 @@ async def generate_interactive_plot(
 
     try:
         if request.plot_type == "forest":
+            ratio_measure = analysis.effect_measure in ["OR", "RR", "HR"]
             fig = create_interactive_forest_plot(
-                study_labels=labels,
-                effects=effects,
-                ci_lower=[s.get("ci_lower", e - 1.96*se) for s, e, se in zip(study_results, effects, ses)],
-                ci_upper=[s.get("ci_upper", e + 1.96*se) for s, e, se in zip(study_results, effects, ses)],
-                weights=weights,
+                studies=[
+                    {
+                        "label": label,
+                        "effect": effect,
+                        "ci_lower": study.get("ci_lower", effect - 1.96 * se),
+                        "ci_upper": study.get("ci_upper", effect + 1.96 * se),
+                        "weight": weight,
+                    }
+                    for study, label, effect, se, weight in zip(
+                        study_results, labels, effects, ses, weights
+                    )
+                ],
                 pooled_effect=analysis.pooled_effect,
                 pooled_ci_lower=analysis.pooled_effect_ci_lower,
                 pooled_ci_upper=analysis.pooled_effect_ci_upper,
                 effect_measure=analysis.effect_measure,
                 title=f"Forest Plot: {analysis.outcome_name}",
+                null_effect=1.0 if ratio_measure else 0.0,
+                log_scale=ratio_measure,
             )
 
         elif request.plot_type == "funnel":
@@ -678,8 +787,16 @@ async def generate_interactive_plot(
             control_rates = []
 
             for s in study_results:
-                ir = s.get("intervention_rate", 0.5)
-                cr = s.get("control_rate", 0.5)
+                ir = s.get("intervention_rate")
+                cr = s.get("control_rate")
+                if ir is None or cr is None:
+                    raise HTTPException(
+                        status_code=422,
+                        detail=(
+                            "L'Abbe plots require observed intervention and control event "
+                            "rates for every study; this analysis does not retain them."
+                        ),
+                    )
                 intervention_rates.append(ir)
                 control_rates.append(cr)
 
@@ -716,6 +833,8 @@ async def generate_interactive_plot(
         # Return HTML
         return fig.to_html(full_html=True, include_plotlyjs="cdn")
 
+    except HTTPException:
+        raise
     except Exception as e:
         logger.error(f"Error generating interactive plot: {e}")
         raise HTTPException(
@@ -750,17 +869,27 @@ async def get_interactive_plot_json(
     weights = [s.get("weight", 1/s["se"]**2) for s in study_results]
 
     if plot_type == "forest":
+        ratio_measure = analysis.effect_measure in ["OR", "RR", "HR"]
         fig = create_interactive_forest_plot(
-            study_labels=labels,
-            effects=effects,
-            ci_lower=[e - 1.96*se for e, se in zip(effects, ses)],
-            ci_upper=[e + 1.96*se for e, se in zip(effects, ses)],
-            weights=weights,
+            studies=[
+                {
+                    "label": label,
+                    "effect": effect,
+                    "ci_lower": study.get("ci_lower", effect - 1.96 * se),
+                    "ci_upper": study.get("ci_upper", effect + 1.96 * se),
+                    "weight": weight,
+                }
+                for study, label, effect, se, weight in zip(
+                    study_results, labels, effects, ses, weights
+                )
+            ],
             pooled_effect=analysis.pooled_effect,
             pooled_ci_lower=analysis.pooled_effect_ci_lower,
             pooled_ci_upper=analysis.pooled_effect_ci_upper,
             effect_measure=analysis.effect_measure,
             title=f"Forest Plot: {analysis.outcome_name}",
+            null_effect=1.0 if ratio_measure else 0.0,
+            log_scale=ratio_measure,
         )
     elif plot_type == "funnel":
         fig = create_contour_enhanced_funnel_plot(

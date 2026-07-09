@@ -13,6 +13,7 @@ async function loadSearchProject() {
 
         // Get project details
         const response = await fetch(`${API_BASE}/projects/${projectId}`);
+        if (!response.ok) throw new Error(await apiErrorMessage(response));
         currentProject = await response.json();
 
         // Display research question
@@ -29,7 +30,7 @@ async function loadSearchProject() {
         document.getElementById('search-content').classList.remove('hidden');
 
     } catch (error) {
-        showToast('Error loading project', 'error');
+        showToast(error.message || 'Error loading project', 'error');
         console.error(error);
     } finally {
         hideLoading();
@@ -69,7 +70,7 @@ async function generateSearchStrategy() {
             method: 'POST',
         });
 
-        if (!response.ok) throw new Error('Failed to generate strategy');
+        if (!response.ok) throw new Error(await apiErrorMessage(response));
 
         const strategy = await response.json();
 
@@ -83,9 +84,10 @@ async function generateSearchStrategy() {
         document.getElementById('search-strategy').classList.remove('hidden');
 
         showToast('Search strategy generated!', 'success');
+        showToast('Tip: open Governance, add this query to the protocol, and sign before executing.', 'info');
 
     } catch (error) {
-        showToast('Error generating strategy', 'error');
+        showToast(error.message || 'Error generating strategy', 'error');
         console.error(error);
     } finally {
         hideLoading();
@@ -96,6 +98,7 @@ async function generateSearchStrategy() {
 async function loadSearches(projectId) {
     try {
         const response = await fetch(`${API_BASE}/search/${projectId}/searches`);
+        if (!response.ok) throw new Error(await apiErrorMessage(response));
         const searches = await response.json();
 
         if (searches.length > 0) {
@@ -154,7 +157,7 @@ async function executeSearch() {
             }),
         });
 
-        if (!response.ok) throw new Error('Search failed');
+        if (!response.ok) throw new Error(await apiErrorMessage(response));
 
         const results = await response.json();
 
@@ -164,7 +167,7 @@ async function executeSearch() {
         showToast('Search completed!', 'success');
 
     } catch (error) {
-        showToast('Error executing search', 'error');
+        showToast(error.message || 'Error executing search', 'error');
         console.error(error);
     } finally {
         hideLoading();
@@ -216,14 +219,14 @@ async function detectDuplicates() {
             method: 'POST',
         });
 
-        if (!response.ok) throw new Error('Detection failed');
+        if (!response.ok) throw new Error(await apiErrorMessage(response));
 
         const result = await response.json();
 
         showToast(`Found ${result.duplicates_found} duplicates`, 'success');
 
     } catch (error) {
-        showToast('Error detecting duplicates', 'error');
+        showToast(error.message || 'Error detecting duplicates', 'error');
         console.error(error);
     } finally {
         hideLoading();
