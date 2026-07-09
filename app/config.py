@@ -31,6 +31,7 @@ class Settings(BaseSettings):
     app_api_keys: str = ""
     enable_experimental_methods: bool = False
     enable_ai_narrative_drafts: bool = False
+    run_migrations_on_startup: bool = True
     max_upload_bytes: int = 50 * 1024 * 1024
 
     # Rate limiting (PubMed: 10/sec with API key, 3/sec without)

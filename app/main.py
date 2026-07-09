@@ -36,8 +36,14 @@ async def lifespan(app: FastAPI):
     Path("data").mkdir(parents=True, exist_ok=True)
 
     # Upgrade schema before accepting traffic; startup fails if migration fails.
-    run_migrations()
-    logger.info("Database migrations complete")
+    # Local/dev runs can disable this after running `alembic upgrade head`
+    # explicitly, which is useful when the process supervisor manages schema
+    # changes separately.
+    if settings.run_migrations_on_startup:
+        run_migrations()
+        logger.info("Database migrations complete")
+    else:
+        logger.info("Database migration-on-startup disabled by configuration")
 
     yield
 

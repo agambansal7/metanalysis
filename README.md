@@ -66,7 +66,9 @@ uvicorn app.main:app --host 127.0.0.1 --port 8000
 - API: <http://127.0.0.1:8000/docs>
 - Health: <http://127.0.0.1:8000/health>
 
-Startup also upgrades the database and fails if migration cannot complete.
+By default startup also upgrades the database and fails if migration cannot
+complete. If your process manager runs migrations separately, set
+`RUN_MIGRATIONS_ON_STARTUP=false` after `alembic upgrade head` has succeeded.
 SQLite is suitable for a single-machine evaluation. A managed PostgreSQL
 database, encrypted backups, TLS/identity-aware proxy, secret manager, and
 external job runner are required before a multi-user production deployment.
