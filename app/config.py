@@ -40,7 +40,7 @@ class Settings(BaseSettings):
     openai_requests_per_minute: int = 3000
 
     # AI Models
-    claude_model: str = "claude-sonnet-4-20250514"  # Will be overridden by env or use claude-3-5-sonnet-20241022
+    claude_model: str = "claude-sonnet-5"
     embedding_model: str = "text-embedding-3-small"
     embedding_dimensions: int = 1536
 
