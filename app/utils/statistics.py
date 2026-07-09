@@ -117,8 +117,10 @@ def _calculate_smd(
     # Hedges' g
     g = d * j
 
-    # Standard error
-    se = np.sqrt((n1 + n2) / (n1 * n2) + (g**2) / (2 * (n1 + n2)))
+    # Sampling variance of Hedges' g. Apply the small-sample correction
+    # to the full variance of Cohen's d rather than only to the estimate.
+    variance_d = (n1 + n2) / (n1 * n2) + (d**2) / (2 * df)
+    se = np.sqrt((j**2) * variance_d)
 
     return {
         'effect': float(g),
@@ -165,15 +167,24 @@ def _calculate_or(
 
     events1, total1 = int(events1), int(total1)
     events2, total2 = int(events2), int(total2)
-
-    # Apply 0.5 continuity correction if needed
-    a = events1 + 0.5 if events1 == 0 or events1 == total1 else events1
-    b = (total1 - events1) + 0.5 if events1 == 0 or events1 == total1 else total1 - events1
-    c = events2 + 0.5 if events2 == 0 or events2 == total2 else events2
-    d = (total2 - events2) + 0.5 if events2 == 0 or events2 == total2 else total2 - events2
-
-    if b == 0 or c == 0:
+    if total1 <= 0 or total2 <= 0 or not (0 <= events1 <= total1) or not (0 <= events2 <= total2):
         return None
+
+    # Double-zero and double-all-event studies do not identify a relative
+    # treatment effect and must not acquire artificial information.
+    if (events1 == 0 and events2 == 0) or (events1 == total1 and events2 == total2):
+        return None
+
+    a, b = float(events1), float(total1 - events1)
+    c, d = float(events2), float(total2 - events2)
+    if min(a, b, c, d) == 0:
+        # Conventional constant correction applied symmetrically to the
+        # complete 2x2 table. Analysis specifications should expose other
+        # rare-event methods as explicit sensitivity analyses.
+        a += 0.5
+        b += 0.5
+        c += 0.5
+        d += 0.5
 
     log_or = np.log((a * d) / (b * c))
     se = np.sqrt(1/a + 1/b + 1/c + 1/d)
@@ -197,15 +208,18 @@ def _calculate_rr(
 
     events1, total1 = int(events1), int(total1)
     events2, total2 = int(events2), int(total2)
-
-    # Apply 0.5 continuity correction if needed
-    a = events1 + 0.5 if events1 == 0 else events1
-    b = total1 + 0.5 if events1 == 0 else total1
-    c = events2 + 0.5 if events2 == 0 else events2
-    d = total2 + 0.5 if events2 == 0 else total2
-
-    if c == 0 or b == 0 or d == 0:
+    if total1 <= 0 or total2 <= 0 or not (0 <= events1 <= total1) or not (0 <= events2 <= total2):
         return None
+    if events1 == 0 and events2 == 0:
+        return None
+
+    a, b = float(events1), float(total1)
+    c, d = float(events2), float(total2)
+    if events1 == 0 or events2 == 0:
+        a += 0.5
+        b += 1.0
+        c += 0.5
+        d += 1.0
 
     log_rr = np.log((a / b) / (c / d))
     se = np.sqrt((1/a) - (1/b) + (1/c) - (1/d))
@@ -258,31 +272,53 @@ def calculate_pooled_effect(
     """
     effects = np.asarray(effects, dtype=float)
     ses = np.asarray(ses, dtype=float)
+    if effects.ndim != 1 or ses.ndim != 1 or len(effects) != len(ses) or len(effects) == 0:
+        raise ValueError("effects and ses must be non-empty one-dimensional arrays of equal length")
+    if not np.all(np.isfinite(effects)) or not np.all(np.isfinite(ses)) or np.any(ses <= 0):
+        raise ValueError("effects must be finite and standard errors must be finite and positive")
+    if model not in {"fixed", "random"}:
+        raise ValueError("model must be 'fixed' or 'random'")
 
     # Inverse variance weights
     variances = ses ** 2
     weights_fixed = 1 / variances
 
+    tau_sq = 0.0
+    inference_method = "inverse_variance_normal"
+    critical_value = 1.96
     if model == "fixed":
         weights = weights_fixed
     else:
-        # Random effects: estimate tau² using DerSimonian-Laird
+        # Random effects: REML is less biased than the legacy
+        # DerSimonian-Laird moment estimator in many common settings.
         tau_sq = _estimate_tau_squared(effects, ses)
         weights = 1 / (variances + tau_sq)
 
     # Pooled effect
     pooled = np.sum(weights * effects) / np.sum(weights)
 
-    # Standard error of pooled effect
-    se_pooled = np.sqrt(1 / np.sum(weights))
+    # Standard error and critical value. For random effects with at least
+    # two studies, use a modified HKSJ variance (never narrower than the
+    # conventional Wald variance) and t inference.
+    conventional_variance = 1 / np.sum(weights)
+    se_pooled = np.sqrt(conventional_variance)
+    if model == "random" and len(effects) >= 2:
+        q_e = np.sum(weights * (effects - pooled) ** 2)
+        hksj_variance = (q_e / (len(effects) - 1)) / np.sum(weights)
+        se_pooled = np.sqrt(max(conventional_variance, hksj_variance))
+        critical_value = stats.t.ppf(0.975, len(effects) - 1)
+        inference_method = "reml_modified_hksj"
 
     # Confidence interval
-    ci_lower = pooled - 1.96 * se_pooled
-    ci_upper = pooled + 1.96 * se_pooled
+    ci_lower = pooled - critical_value * se_pooled
+    ci_upper = pooled + critical_value * se_pooled
 
     # Z-test and p-value
-    z = pooled / se_pooled
-    p_value = 2 * (1 - stats.norm.cdf(abs(z)))
+    statistic = pooled / se_pooled
+    if model == "random" and len(effects) >= 2:
+        p_value = 2 * stats.t.sf(abs(statistic), len(effects) - 1)
+    else:
+        p_value = 2 * stats.norm.sf(abs(statistic))
 
     # Normalize weights to percentages
     weights_pct = (weights / np.sum(weights)) * 100
@@ -292,31 +328,46 @@ def calculate_pooled_effect(
         'se': float(se_pooled),
         'ci_lower': float(ci_lower),
         'ci_upper': float(ci_upper),
-        'z': float(z),
+        'z': float(statistic),
         'p_value': float(p_value),
         'weights': weights_pct.tolist(),
+        'tau_squared': float(tau_sq),
+        'inference_method': inference_method,
     }
 
 
 def _estimate_tau_squared(effects: np.ndarray, ses: np.ndarray) -> float:
-    """Estimate between-study variance (tau²) using DerSimonian-Laird method."""
-    variances = ses ** 2
-    weights = 1 / variances
+    """Estimate between-study variance (tau²) using REML."""
+    effects = np.asarray(effects, dtype=float)
+    variances = np.asarray(ses, dtype=float) ** 2
+    if len(effects) < 2:
+        return 0.0
 
-    # Q statistic
-    weighted_mean = np.sum(weights * effects) / np.sum(weights)
-    q = np.sum(weights * (effects - weighted_mean) ** 2)
+    # Start from the non-negative DerSimonian-Laird estimate.
+    fixed_weights = 1 / variances
+    fixed_mean = np.sum(fixed_weights * effects) / np.sum(fixed_weights)
+    q = np.sum(fixed_weights * (effects - fixed_mean) ** 2)
+    c = np.sum(fixed_weights) - np.sum(fixed_weights**2) / np.sum(fixed_weights)
+    tau_sq = max(0.0, (q - (len(effects) - 1)) / c) if c > 0 else 0.0
 
-    # Degrees of freedom
-    k = len(effects)
-    df = k - 1
-
-    # C factor
-    c = np.sum(weights) - (np.sum(weights ** 2) / np.sum(weights))
-
-    # Tau squared
-    tau_sq = max(0, (q - df) / c)
-
+    # Fisher-scoring update for the REML estimating equation.
+    for _ in range(100):
+        weights = 1 / (variances + tau_sq)
+        mean = np.sum(weights * effects) / np.sum(weights)
+        residual_sq = (effects - mean) ** 2
+        score = 0.5 * (
+            np.sum((weights**2) * residual_sq)
+            - np.sum(weights)
+            + np.sum(weights**2) / np.sum(weights)
+        )
+        information = 0.5 * np.sum(weights**2)
+        if not np.isfinite(score) or information <= 0:
+            break
+        updated = max(0.0, tau_sq + score / information)
+        if abs(updated - tau_sq) <= 1e-10 * max(1.0, tau_sq):
+            tau_sq = updated
+            break
+        tau_sq = updated
     return float(tau_sq)
 
 
@@ -380,20 +431,35 @@ def egger_test(effects: np.ndarray, ses: np.ndarray) -> Dict[str, Any]:
     effects = np.asarray(effects, dtype=float)
     ses = np.asarray(ses, dtype=float)
 
-    # Standardized effect = effect / SE
-    # Precision = 1 / SE
+    if effects.ndim != 1 or ses.ndim != 1 or len(effects) != len(ses) or len(effects) < 3:
+        return {'intercept': None, 'slope': None, 'se': None, 'p_value': None}
+    if np.any(~np.isfinite(effects)) or np.any(~np.isfinite(ses)) or np.any(ses <= 0):
+        return {'intercept': None, 'slope': None, 'se': None, 'p_value': None}
+
     precision = 1 / ses
     standardized = effects / ses
 
     # Regress standardized effect on precision
     # Using weighted least squares
     try:
-        slope, intercept, r_value, p_value, std_err = stats.linregress(precision, standardized)
+        design = np.column_stack([np.ones(len(precision)), precision])
+        coefficients, _, rank, _ = np.linalg.lstsq(design, standardized, rcond=None)
+        if rank < 2:
+            raise ValueError("insufficient variation in precision")
+        intercept, slope = coefficients
+        residuals = standardized - design @ coefficients
+        degrees_of_freedom = len(precision) - 2
+        residual_variance = np.sum(residuals**2) / degrees_of_freedom
+        covariance = residual_variance * np.linalg.inv(design.T @ design)
+        intercept_se = np.sqrt(covariance[0, 0])
+        t_statistic = intercept / intercept_se if intercept_se > 0 else np.nan
+        p_value = 2 * stats.t.sf(abs(t_statistic), degrees_of_freedom)
 
         return {
             'intercept': float(intercept),
             'slope': float(slope),
-            'se': float(std_err),
+            'se': float(intercept_se),
+            't': float(t_statistic),
             'p_value': float(p_value),
         }
     except Exception as e:
@@ -475,52 +541,17 @@ def trim_and_fill(
     effects = np.asarray(effects, dtype=float)
     ses = np.asarray(ses, dtype=float)
 
-    # Simple implementation: estimate number of missing studies
-    # and adjust effect estimate
-
-    # Calculate initial pooled effect
+    # A previous implementation mirrored studies using an arbitrary distance
+    # threshold. That is not Duval and Tweedie's trim-and-fill estimator and
+    # could create misleading adjusted effects. Fail closed until a validated
+    # implementation is integrated.
     initial = calculate_pooled_effect(effects, ses, model="random")
-    pooled_effect = initial['effect']
-
-    # Rank studies by deviation from pooled effect
-    deviations = effects - pooled_effect
-
-    if side == "left":
-        # Studies with effects below pooled are potentially missing
-        candidates = np.where(deviations < 0)[0]
-    else:
-        candidates = np.where(deviations > 0)[0]
-
-    # Simple heuristic: impute mirrored studies for asymmetric deviations
-    n_impute = 0
-    imputed_effects = list(effects)
-    imputed_ses = list(ses)
-
-    # Check for asymmetry
-    for i in candidates:
-        mirror_effect = 2 * pooled_effect - effects[i]
-        # Check if mirror study exists
-        mirror_exists = any(abs(e - mirror_effect) < 0.1 for e in effects)
-        if not mirror_exists:
-            imputed_effects.append(mirror_effect)
-            imputed_ses.append(ses[i])
-            n_impute += 1
-
-    # Recalculate with imputed studies
-    if n_impute > 0:
-        adjusted = calculate_pooled_effect(
-            np.array(imputed_effects),
-            np.array(imputed_ses),
-            model="random",
-        )
-        adjusted_effect = adjusted['effect']
-    else:
-        adjusted_effect = pooled_effect
-
     return {
-        'adjusted_effect': float(adjusted_effect),
-        'imputed_count': int(n_impute),
-        'original_effect': float(pooled_effect),
+        'adjusted_effect': None,
+        'imputed_count': None,
+        'original_effect': float(initial['effect']),
+        'available': False,
+        'note': 'Trim-and-fill is disabled until a validated implementation is integrated.',
     }
 
 

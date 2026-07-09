@@ -1,170 +1,124 @@
-# AI Systematic Review & Meta-Analysis System
+# Metanalysis
 
-A fully automated end-to-end systematic review platform powered by AI.
+An auditable, human-governed platform for systematic reviews and pairwise
+meta-analysis. AI can suggest search terms, prioritise records, and propose
+extracted values; it cannot make final eligibility, extraction, certainty, or
+publication decisions.
 
-## Features
+This software supports a trained review team. It does not by itself make a
+review “PRISMA compliant” or publication-ready; the publication endpoint opens
+only after its machine-checkable governance and provenance gates pass.
 
-- **AI-Generated Search Strategies**: Uses Claude AI to parse research questions into PICO frameworks and generate optimized search queries
-- **Automated Literature Search**: Searches PubMed and Cochrane Library databases
-- **Smart Screening**: Combines OpenAI embeddings for relevance ranking with Claude AI for title/abstract screening
-- **PDF Data Extraction**: Extracts study characteristics, outcomes, and risk of bias from uploaded PDFs
-- **Statistical Meta-Analysis**: Runs fixed/random effects models with heterogeneity and publication bias assessment
-- **PRISMA-Compliant Reports**: Generates publication-ready reports, forest plots, and PRISMA flow diagrams
+## Safety model
 
-## Quick Start
+- API access fails closed until one or more high-entropy `APP_API_KEYS` are set.
+- A complete protocol must be versioned and signed before evidence retrieval.
+- The executed search query must exactly match the latest signed protocol.
+- Eligibility requires two independent reviewer credentials; conflicts require
+  a third credential for adjudication.
+- Uploaded PDFs are size-limited, hash-recorded, structurally parsed, and
+  rejected if spoofed, corrupt, empty, or encrypted.
+- Every synthesis value must link to a quote verified on a page of that exact
+  hashed PDF. Corrections invalidate verification.
+- Extraction requires two independent approvals (or independent adjudication).
+- Analyses accept only verified studies and pre-specified outcome/effect/model
+  combinations. Random-effects inference uses REML with modified HKSJ.
+- Protocol, review, extraction, analysis, and report events form a
+  tamper-evident hash chain.
+- Reports and PRISMA counts are deterministic. Report files are SHA-256 hashed
+  into the audit trail.
+- Experimental Bayesian analysis, heuristic GRADE, trim-and-fill estimates,
+  bulk AI confirmation, and AI-authored manuscripts are disabled by default.
 
-### 1. Installation
+## Install and run
+
+Python 3.11 or 3.12 is required.
 
 ```bash
-# Clone the repository
-cd ai-systematic-review
-
-# Create virtual environment
-python -m venv venv
-source venv/bin/activate  # On Windows: venv\Scripts\activate
-
-# Install dependencies
+python3 -m venv .venv
+source .venv/bin/activate
+python -m pip install --upgrade pip
 pip install -r requirements.txt
-```
-
-### 2. Configuration
-
-```bash
-# Copy the example environment file
 cp .env.example .env
-
-# Edit .env with your API keys
-# Required: ANTHROPIC_API_KEY, OPENAI_API_KEY
 ```
 
-### 3. Run the Server
+Generate at least three independent credentials for a two-reviewer plus
+adjudicator workflow:
 
 ```bash
-uvicorn app.main:app --reload
+openssl rand -hex 32
+openssl rand -hex 32
+openssl rand -hex 32
 ```
 
-### 4. Access the Application
+Place them comma-separated in `APP_API_KEYS`. Each API request must include one
+as `X-API-Key`. The bundled local UI asks for a key and keeps it only in browser
+session storage.
 
-- **Web Interface**: http://localhost:8000/static/index.html
-- **API Documentation**: http://localhost:8000/docs
-
-## Workflow
-
-1. **Create Project**: Enter your research question and define inclusion/exclusion criteria
-2. **Generate Search Strategy**: AI extracts PICO and creates optimized search queries
-3. **Execute Search**: Search PubMed and/or Cochrane for relevant articles
-4. **Screen Articles**: AI screens titles/abstracts with confidence scores; review and confirm decisions
-5. **Upload PDFs**: Upload full-text PDFs for included studies
-6. **Extract Data**: AI extracts study characteristics, outcomes, and risk of bias
-7. **Run Analysis**: Configure and run meta-analysis with forest plots
-8. **Generate Report**: Create PRISMA-compliant report with all results
-
-## API Endpoints
-
-### Projects
-- `POST /api/projects/` - Create new project
-- `GET /api/projects/` - List all projects
-- `GET /api/projects/{id}` - Get project details
-- `GET /api/projects/{id}/summary` - Get project statistics
-
-### Search
-- `POST /api/search/strategy/{project_id}` - Generate search strategy
-- `POST /api/search/execute` - Execute literature search
-- `GET /api/search/{project_id}/articles` - Get search results
-
-### Screening
-- `POST /api/screening/{project_id}/batch` - Start AI screening
-- `GET /api/screening/{project_id}/status` - Get screening progress
-- `PUT /api/screening/article/{id}` - Update screening decision
-
-### Studies
-- `POST /api/studies/{project_id}/upload-pdf` - Upload study PDF
-- `POST /api/studies/{study_id}/extract` - Extract data from PDF
-- `GET /api/studies/{project_id}` - List project studies
-
-### Analysis
-- `POST /api/analysis/` - Run meta-analysis
-- `GET /api/analysis/{project_id}` - List project analyses
-- `GET /api/analysis/{project_id}/available-outcomes` - Get outcomes for analysis
-
-### Reports
-- `POST /api/reports/generate` - Generate full report
-- `POST /api/reports/{project_id}/prisma-diagram` - Generate PRISMA diagram
-- `GET /api/reports/{project_id}/study-table` - Get study characteristics table
-
-## Technology Stack
-
-- **Backend**: FastAPI (Python 3.11+)
-- **AI**: Claude API (reasoning), OpenAI API (embeddings)
-- **Database**: SQLite with SQLAlchemy
-- **PDF Processing**: PyMuPDF
-- **Statistics**: NumPy, SciPy
-- **Visualization**: Matplotlib, Plotly
-- **Frontend**: Vanilla JavaScript with Tailwind CSS
-
-## Cost Estimates
-
-| Operation | Approximate Cost |
-|-----------|-----------------|
-| Search strategy generation | ~$0.01 |
-| Embeddings (1000 articles) | ~$0.02 |
-| Screening (1000 articles) | ~$2-5 |
-| Full extraction (20 PDFs) | ~$1-3 |
-| **Total per review** | **~$5-10** |
-
-## Testing
+Apply migrations, then start the service:
 
 ```bash
-# Run all tests
-pytest tests/ -v
-
-# Run with coverage
-pytest tests/ -v --cov=app
+alembic upgrade head
+uvicorn app.main:app --host 127.0.0.1 --port 8000
 ```
 
-## Project Structure
+- UI: <http://127.0.0.1:8000/static/index.html>
+- API: <http://127.0.0.1:8000/docs>
+- Health: <http://127.0.0.1:8000/health>
 
+By default startup also upgrades the database and fails if migration cannot
+complete. If your process manager runs migrations separately, set
+`RUN_MIGRATIONS_ON_STARTUP=false` after `alembic upgrade head` has succeeded.
+SQLite is suitable for a single-machine evaluation. A managed PostgreSQL
+database, encrypted backups, TLS/identity-aware proxy, secret manager, and
+external job runner are required before a multi-user production deployment.
+
+## Governed workflow
+
+1. Create a project. Version 1 of its protocol is created as a draft.
+2. Complete `information_sources`, database-specific `search_strategy`,
+   `outcomes`, `analysis_plan.analyses`, `risk_of_bias_plan`, and
+   `certainty_plan`; create and sign the protocol through `/api/governance`.
+3. Execute the exact signed queries. Retrieval errors fail loudly.
+4. Run AI screening only as prioritisation. Submit record-level human decisions
+   from two different API keys at title/abstract and full-text stages.
+5. Upload the report PDF, extract candidate data, correct it, and attach
+   page/quote evidence for each required field.
+6. Approve extraction from two different API keys. Resolve disagreements with
+   a third key.
+7. Run only a pre-specified analysis. Ratio effects are stored internally on
+   the log scale and transformed in reader-facing forest plots/reports.
+8. Inspect `/api/governance/{project_id}/audit/verify` and
+   `/api/reports/{project_id}/prisma`.
+9. Generate the deterministic DOCX report. A `409` response lists every
+   unresolved publication-readiness blocker.
+
+## Verification
+
+```bash
+python -m compileall app tests migrations
+pytest -q --cov=app --cov-report=term-missing
+pip check
+pip-audit -r requirements.txt
 ```
-ai-systematic-review/
-├── app/
-│   ├── main.py              # FastAPI application
-│   ├── config.py            # Configuration & prompts
-│   ├── models/
-│   │   ├── database.py      # SQLAlchemy models
-│   │   └── schemas.py       # Pydantic schemas
-│   ├── services/
-│   │   ├── search_strategy.py    # PICO extraction & queries
-│   │   ├── pubmed_client.py      # PubMed API
-│   │   ├── cochrane_client.py    # Cochrane API
-│   │   ├── embedding_service.py  # OpenAI embeddings
-│   │   ├── screening_service.py  # AI screening
-│   │   ├── pdf_processor.py      # PDF extraction
-│   │   ├── data_extractor.py     # Claude extraction
-│   │   ├── meta_analyzer.py      # Statistics
-│   │   └── report_generator.py   # Reports
-│   ├── routers/
-│   │   └── *.py             # API endpoints
-│   └── utils/
-│       ├── statistics.py    # Effect size calculations
-│       └── visualizations.py # Plots
-├── frontend/
-│   ├── index.html
-│   ├── css/styles.css
-│   └── js/*.js
-├── tests/
-├── requirements.txt
-└── README.md
-```
 
-## Environment Variables
+CI runs Python 3.11 and 3.12 tests, the coverage ratchet, and dependency audit.
 
-| Variable | Description | Required |
-|----------|-------------|----------|
-| `ANTHROPIC_API_KEY` | Claude API key | Yes |
-| `OPENAI_API_KEY` | OpenAI API key | Yes |
-| `DATABASE_URL` | SQLite database path | No (default provided) |
-| `NCBI_API_KEY` | NCBI API key for higher PubMed rate limits | No |
+## Important limitations
+
+- Automated suggestions and extraction remain fallible and require human
+  verification against source reports.
+- The current synthesis engine covers conventional pairwise fixed/random
+  effects, not network, multivariate, IPD, diagnostic-accuracy, or living
+  meta-analysis workflows.
+- Automatic GRADE is intentionally unavailable. Certainty judgments require a
+  dedicated human-governed workflow before a Summary of Findings table can be
+  considered publication-ready.
+- Search coverage depends on configured source APIs and licenses. Teams remain
+  responsible for peer-reviewing strategies and searching every protocol source.
+- The bundled browser client is for trusted local use, not an internet-facing
+  authentication system.
 
 ## License
 
-MIT License
+MIT. See [LICENSE](LICENSE).

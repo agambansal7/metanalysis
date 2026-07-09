@@ -2,6 +2,7 @@
 Report generation API endpoints.
 """
 
+import hashlib
 import logging
 from pathlib import Path
 from typing import Optional
@@ -27,6 +28,9 @@ from app.services.report_generator import ReportGenerator
 from app.services.grade_assessment import GRADEAssessment
 from app.services.enhanced_report_generator import EnhancedReportGenerator
 from app.utils.visualizations import create_prisma_diagram, create_risk_of_bias_plot
+from app.security import Principal, require_api_key
+from app.services.governance import append_audit_event, latest_signed_protocol
+from app.services.reporting import build_prisma_data, publication_readiness
 
 logger = logging.getLogger(__name__)
 
@@ -36,6 +40,7 @@ router = APIRouter()
 @router.post("/generate", response_model=ReportResponse)
 async def generate_report(
     request: ReportRequest,
+    principal: Principal = Depends(require_api_key),
     db: Session = Depends(get_db),
 ):
     """
@@ -45,45 +50,33 @@ async def generate_report(
     if not project:
         raise HTTPException(status_code=404, detail="Project not found")
 
+    readiness = publication_readiness(db, project)
+    if not readiness["ready"]:
+        raise HTTPException(
+            status_code=409,
+            detail={"message": "Project is not publication-ready", **readiness},
+        )
+    protocol = latest_signed_protocol(db, project.id)
+
     # Gather project data
-    studies = db.query(Study).filter(Study.project_id == request.project_id).all()
+    studies = db.query(Study).filter(
+        Study.project_id == request.project_id,
+        Study.extraction_verified == True,
+    ).all()
     analyses = db.query(Analysis).filter(Analysis.project_id == request.project_id).all()
 
-    # Calculate PRISMA numbers
-    total_articles = len(project.articles)
-    duplicates = sum(1 for a in project.articles if a.is_duplicate)
-    screened = sum(1 for a in project.articles if a.screening)
-    excluded_screening = sum(
-        1 for a in project.articles
-        if a.screening and a.screening.final_decision == "exclude"
-    )
-    included = sum(
-        1 for a in project.articles
-        if a.screening and a.screening.final_decision == "include"
-    )
-
-    prisma_data = {
-        "identification": {
-            "pubmed": sum(1 for a in project.articles if a.source_database == "pubmed"),
-            "cochrane": sum(1 for a in project.articles if a.source_database == "cochrane"),
-        },
-        "total_identified": total_articles,
-        "duplicates_removed": duplicates,
-        "screened": screened,
-        "excluded_screening": excluded_screening,
-        "full_text_assessed": included,
-        "excluded_full_text": included - len(studies),
-        "included": len(studies),
-    }
+    prisma_data = readiness["prisma"]
+    eligibility = protocol.content.get("eligibility_criteria", {})
 
     # Prepare project data
     project_data = {
         "id": project.id,
         "name": project.name,
         "research_question": project.research_question,
-        "inclusion_criteria": project.inclusion_criteria or [],
-        "exclusion_criteria": project.exclusion_criteria or [],
+        "inclusion_criteria": eligibility.get("inclusion", []),
+        "exclusion_criteria": eligibility.get("exclusion", []),
         "pico": project.pico,
+        "protocol_version": protocol.version,
         "searches": [
             {
                 "database": s.database,
@@ -157,6 +150,7 @@ async def generate_report(
         analysis_results,
         request.format,
     )
+    report_sha256 = hashlib.sha256(Path(report_path).read_bytes()).hexdigest()
 
     # Generate PRISMA diagram
     settings = get_settings()
@@ -186,6 +180,20 @@ async def generate_report(
 
     # Update project status
     project.status = "completed"
+    append_audit_event(
+        db,
+        project_id=project.id,
+        actor_id=principal.subject,
+        event_type="report.generated",
+        entity_type="report",
+        entity_id=Path(report_path).name,
+        payload={
+            "sha256": report_sha256,
+            "protocol_version": protocol.version,
+            "format": request.format,
+            "analysis_ids": [analysis.id for analysis in analyses],
+        },
+    )
     db.commit()
 
     return ReportResponse(
@@ -208,36 +216,20 @@ async def get_prisma_data(
     if not project:
         raise HTTPException(status_code=404, detail="Project not found")
 
-    total_articles = len(project.articles)
-    duplicates = sum(1 for a in project.articles if a.is_duplicate)
-    screened = sum(1 for a in project.articles if a.screening)
-    excluded_screening = sum(
-        1 for a in project.articles
-        if a.screening and a.screening.final_decision == "exclude"
-    )
-    included = sum(
-        1 for a in project.articles
-        if a.screening and a.screening.final_decision == "include"
-    )
-    studies = len(project.studies)
+    return build_prisma_data(db, project)
 
-    # Count exclusion reasons (simplified)
-    excluded_reasons = {}
 
-    return {
-        "identification": {
-            "pubmed": sum(1 for a in project.articles if a.source_database == "pubmed"),
-            "cochrane": sum(1 for a in project.articles if a.source_database == "cochrane"),
-        },
-        "total_identified": total_articles,
-        "duplicates_removed": duplicates,
-        "screened": screened,
-        "excluded_screening": excluded_screening,
-        "full_text_assessed": included,
-        "excluded_full_text": included - studies,
-        "excluded_reasons": excluded_reasons,
-        "included": studies,
-    }
+@router.get("/{project_id}/publication-readiness")
+async def get_publication_readiness(
+    project_id: int,
+    db: Session = Depends(get_db),
+):
+    """Return the current publication-readiness gates before report generation."""
+    project = db.query(Project).filter(Project.id == project_id).first()
+    if not project:
+        raise HTTPException(status_code=404, detail="Project not found")
+
+    return publication_readiness(db, project)
 
 
 @router.post("/{project_id}/prisma-diagram")
@@ -277,7 +269,10 @@ async def generate_rob_plot(
     if not project:
         raise HTTPException(status_code=404, detail="Project not found")
 
-    studies = db.query(Study).filter(Study.project_id == project_id).all()
+    studies = db.query(Study).filter(
+        Study.project_id == project_id,
+        Study.extraction_verified == True,
+    ).all()
 
     if not studies:
         raise HTTPException(status_code=400, detail="No studies found")
@@ -316,7 +311,10 @@ async def get_study_characteristics_table(
     db: Session = Depends(get_db),
 ):
     """Get study characteristics table data."""
-    studies = db.query(Study).filter(Study.project_id == project_id).all()
+    studies = db.query(Study).filter(
+        Study.project_id == project_id,
+        Study.extraction_verified == True,
+    ).all()
 
     generator = ReportGenerator()
     study_data = [
@@ -344,7 +342,10 @@ async def get_rob_table(
     db: Session = Depends(get_db),
 ):
     """Get risk of bias table data."""
-    studies = db.query(Study).filter(Study.project_id == project_id).all()
+    studies = db.query(Study).filter(
+        Study.project_id == project_id,
+        Study.extraction_verified == True,
+    ).all()
 
     generator = ReportGenerator()
     study_data = [
@@ -376,7 +377,10 @@ async def download_file(
         raise HTTPException(status_code=404, detail="Project not found")
 
     settings = get_settings()
-    file_path = settings.output_dir / str(project_id) / filename
+    project_dir = (settings.output_dir / str(project_id)).resolve()
+    file_path = (project_dir / filename).resolve()
+    if file_path.parent != project_dir:
+        raise HTTPException(status_code=400, detail="Invalid filename")
 
     if not file_path.exists():
         raise HTTPException(status_code=404, detail="File not found")
@@ -412,13 +416,22 @@ async def assess_grade(
     - Detailed domain assessments
     - Summary of findings table
     """
+    if not get_settings().enable_experimental_methods:
+        raise HTTPException(
+            status_code=501,
+            detail=(
+                "Automatic GRADE ratings are disabled: certainty judgments require explicit "
+                "human domain decisions and rationale."
+            ),
+        )
     project = db.query(Project).filter(Project.id == project_id).first()
     if not project:
         raise HTTPException(status_code=404, detail="Project not found")
 
     # Get analyses
     analyses = db.query(Analysis).filter(
-        Analysis.id.in_(request.analysis_ids)
+        Analysis.id.in_(request.analysis_ids),
+        Analysis.project_id == project_id,
     ).all()
 
     if not analyses:
@@ -473,7 +486,9 @@ async def assess_grade(
             "egger_test": {
                 "p_value": analysis.egger_p_value or 1,
             },
-            "null_effect": 0 if analysis.effect_measure in ["SMD", "MD"] else 1,
+            # All ratio effects are stored on the natural-log scale.
+            "null_effect": 0,
+            "effect_measure": analysis.effect_measure,
         }
 
         # Run GRADE assessment
@@ -535,6 +550,11 @@ async def get_grade_summary(
     """
     Get a simplified GRADE quality summary for all analyzed outcomes.
     """
+    if not get_settings().enable_experimental_methods:
+        raise HTTPException(
+            status_code=501,
+            detail="Heuristic GRADE summaries are disabled pending human-governed assessments.",
+        )
     project = db.query(Project).filter(Project.id == project_id).first()
     if not project:
         raise HTTPException(status_code=404, detail="Project not found")
@@ -554,12 +574,13 @@ async def get_grade_summary(
             quality = "low"
 
         # Downgrade for imprecision (CI crosses null)
-        if analysis.effect_measure in ["SMD", "MD"]:
-            null = 0
-        else:
-            null = 1
+        # Ratio effects are persisted on the natural-log scale.
+        null = 0
 
-        if analysis.pooled_effect_ci_lower and analysis.pooled_effect_ci_upper:
+        if (
+            analysis.pooled_effect_ci_lower is not None
+            and analysis.pooled_effect_ci_upper is not None
+        ):
             if analysis.pooled_effect_ci_lower <= null <= analysis.pooled_effect_ci_upper:
                 if quality == "moderate":
                     quality = "low"
@@ -606,6 +627,14 @@ async def generate_enhanced_report(
     - Bibliography in specified format
     - All figures and tables
     """
+    if not get_settings().enable_ai_narrative_drafts:
+        raise HTTPException(
+            status_code=501,
+            detail=(
+                "AI-authored narrative reports are disabled. Use /api/reports/generate for the "
+                "deterministic, audited publication report."
+            ),
+        )
     project = db.query(Project).filter(Project.id == request.project_id).first()
     if not project:
         raise HTTPException(status_code=404, detail="Project not found")
@@ -802,6 +831,7 @@ async def get_prisma_checklist(
 
     studies = db.query(Study).filter(Study.project_id == project_id).all()
     analyses = db.query(Analysis).filter(Analysis.project_id == project_id).all()
+    readiness = publication_readiness(db, project)
 
     # PRISMA 2020 checklist items
     checklist = {
@@ -846,11 +876,14 @@ async def get_prisma_checklist(
             },
             "item_8": {
                 "description": "Selection process",
-                "fulfilled": True,  # Built into system
+                "fulfilled": (
+                    readiness["prisma"]["pending_title_abstract"] == 0
+                    and readiness["prisma"]["pending_full_text"] == 0
+                ),
             },
             "item_9": {
                 "description": "Data collection process",
-                "fulfilled": True,  # Built into system
+                "fulfilled": readiness["prisma"]["included_without_verified_extraction"] == 0,
             },
             "item_10a": {
                 "description": "Data items - outcomes",
@@ -885,7 +918,9 @@ async def get_prisma_checklist(
             },
             "item_20": {
                 "description": "Results of syntheses",
-                "fulfilled": len(analyses) > 0 and all(a.pooled_effect for a in analyses),
+                "fulfilled": len(analyses) > 0 and all(
+                    a.pooled_effect is not None for a in analyses
+                ),
             },
             "item_21": {
                 "description": "Heterogeneity",

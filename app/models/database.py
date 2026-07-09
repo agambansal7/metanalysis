@@ -2,7 +2,8 @@
 SQLAlchemy database models for the AI Systematic Review System.
 """
 
-from datetime import datetime
+from datetime import datetime, timezone
+from pathlib import Path
 from typing import Generator
 
 from sqlalchemy import (
@@ -16,6 +17,7 @@ from sqlalchemy import (
     Integer,
     String,
     Text,
+    UniqueConstraint,
     create_engine,
 )
 from sqlalchemy.orm import Session, declarative_base, relationship, sessionmaker
@@ -23,6 +25,11 @@ from sqlalchemy.orm import Session, declarative_base, relationship, sessionmaker
 from app.config import get_settings
 
 Base = declarative_base()
+
+
+def utcnow() -> datetime:
+    """UTC timestamp stored without tzinfo for cross-dialect compatibility."""
+    return datetime.now(timezone.utc).replace(tzinfo=None)
 
 
 class Project(Base):
@@ -53,14 +60,23 @@ class Project(Base):
     )  # created, searching, screening, extracting, analyzing, completed
 
     # Timestamps
-    created_at = Column(DateTime, default=datetime.utcnow)
-    updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
+    created_at = Column(DateTime, default=utcnow)
+    updated_at = Column(DateTime, default=utcnow, onupdate=utcnow)
 
     # Relationships
     searches = relationship("Search", back_populates="project", cascade="all, delete-orphan")
     articles = relationship("Article", back_populates="project", cascade="all, delete-orphan")
     studies = relationship("Study", back_populates="project", cascade="all, delete-orphan")
     analyses = relationship("Analysis", back_populates="project", cascade="all, delete-orphan")
+    protocols = relationship(
+        "ProtocolVersion", back_populates="project", cascade="all, delete-orphan"
+    )
+    review_decisions = relationship(
+        "ReviewDecision", back_populates="project", cascade="all, delete-orphan"
+    )
+    audit_events = relationship(
+        "AuditEvent", back_populates="project", cascade="all, delete-orphan"
+    )
 
 
 class Search(Base):
@@ -74,7 +90,7 @@ class Search(Base):
     # Search details
     database = Column(String(100), nullable=False)  # pubmed, cochrane
     query = Column(Text, nullable=False)
-    search_date = Column(DateTime, default=datetime.utcnow)
+    search_date = Column(DateTime, default=utcnow)
 
     # Results
     total_results = Column(Integer, default=0)
@@ -85,7 +101,7 @@ class Search(Base):
     keywords = Column(JSON)  # {population: [], intervention: [], outcome: []}
 
     # Timestamps
-    created_at = Column(DateTime, default=datetime.utcnow)
+    created_at = Column(DateTime, default=utcnow)
 
     # Relationships
     project = relationship("Project", back_populates="searches")
@@ -125,7 +141,7 @@ class Article(Base):
     duplicate_of_id = Column(Integer, ForeignKey("articles.id"))
 
     # Timestamps
-    created_at = Column(DateTime, default=datetime.utcnow)
+    created_at = Column(DateTime, default=utcnow)
 
     # Relationships
     project = relationship("Project", back_populates="articles")
@@ -157,11 +173,86 @@ class Screening(Base):
     final_decision = Column(String(20))  # include, exclude
 
     # Timestamps
-    screened_at = Column(DateTime, default=datetime.utcnow)
+    screened_at = Column(DateTime, default=utcnow)
     reviewed_at = Column(DateTime)
 
     # Relationships
     article = relationship("Article", back_populates="screening")
+
+
+class ProtocolVersion(Base):
+    """Versioned review protocol; signed versions are immutable evidence."""
+
+    __tablename__ = "protocol_versions"
+    __table_args__ = (UniqueConstraint("project_id", "version", name="uq_protocol_version"),)
+
+    id = Column(Integer, primary_key=True, index=True)
+    project_id = Column(Integer, ForeignKey("projects.id"), nullable=False, index=True)
+    version = Column(Integer, nullable=False)
+    status = Column(String(20), nullable=False, default="draft")
+    content = Column(JSON, nullable=False)
+    content_sha256 = Column(String(64), nullable=False)
+    amendment_reason = Column(Text)
+    created_by = Column(String(100), nullable=False)
+    created_at = Column(DateTime, default=utcnow, nullable=False)
+    signed_by = Column(String(100))
+    signed_at = Column(DateTime)
+
+    project = relationship("Project", back_populates="protocols")
+
+
+class ReviewDecision(Base):
+    """Append-only independent human eligibility decision."""
+
+    __tablename__ = "review_decisions"
+
+    id = Column(Integer, primary_key=True, index=True)
+    project_id = Column(Integer, ForeignKey("projects.id"), nullable=False, index=True)
+    article_id = Column(Integer, ForeignKey("articles.id"), nullable=False, index=True)
+    stage = Column(String(30), nullable=False)  # title_abstract or full_text
+    reviewer_id = Column(String(100), nullable=False, index=True)
+    decision = Column(String(20), nullable=False)
+    exclusion_reason = Column(String(500))
+    notes = Column(Text)
+    created_at = Column(DateTime, default=utcnow, nullable=False)
+
+    project = relationship("Project", back_populates="review_decisions")
+    article = relationship("Article")
+
+
+class Adjudication(Base):
+    """Append-only resolution of a disagreement between independent reviewers."""
+
+    __tablename__ = "adjudications"
+
+    id = Column(Integer, primary_key=True, index=True)
+    project_id = Column(Integer, ForeignKey("projects.id"), nullable=False, index=True)
+    article_id = Column(Integer, ForeignKey("articles.id"), nullable=False, index=True)
+    stage = Column(String(30), nullable=False)
+    decision = Column(String(20), nullable=False)
+    exclusion_reason = Column(String(500))
+    rationale = Column(Text, nullable=False)
+    adjudicator_id = Column(String(100), nullable=False)
+    created_at = Column(DateTime, default=utcnow, nullable=False)
+
+
+class AuditEvent(Base):
+    """Hash-chained append-only event record for provenance verification."""
+
+    __tablename__ = "audit_events"
+
+    id = Column(Integer, primary_key=True, index=True)
+    project_id = Column(Integer, ForeignKey("projects.id"), nullable=False, index=True)
+    actor_id = Column(String(100), nullable=False)
+    event_type = Column(String(100), nullable=False, index=True)
+    entity_type = Column(String(100), nullable=False)
+    entity_id = Column(String(100), nullable=False)
+    payload = Column(JSON, nullable=False)
+    previous_hash = Column(String(64))
+    event_hash = Column(String(64), nullable=False, unique=True)
+    created_at = Column(DateTime, default=utcnow, nullable=False)
+
+    project = relationship("Project", back_populates="audit_events")
 
 
 class Study(Base):
@@ -176,6 +267,7 @@ class Study(Base):
     # PDF
     pdf_filename = Column(String(500))
     pdf_path = Column(String(1000))
+    pdf_sha256 = Column(String(64))
     pdf_text = Column(Text)
 
     # Study metadata
@@ -224,13 +316,59 @@ class Study(Base):
     extraction_verified = Column(Boolean, default=False)
 
     # Timestamps
-    created_at = Column(DateTime, default=datetime.utcnow)
-    updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
+    created_at = Column(DateTime, default=utcnow)
+    updated_at = Column(DateTime, default=utcnow, onupdate=utcnow)
 
     # Relationships
     project = relationship("Project", back_populates="studies")
     article = relationship("Article")
     outcomes = relationship("Outcome", back_populates="study", cascade="all, delete-orphan")
+
+
+class EvidenceSource(Base):
+    """Page-level source evidence for one extracted field value."""
+
+    __tablename__ = "evidence_sources"
+
+    id = Column(Integer, primary_key=True, index=True)
+    project_id = Column(Integer, ForeignKey("projects.id"), nullable=False, index=True)
+    study_id = Column(Integer, ForeignKey("studies.id"), nullable=False, index=True)
+    outcome_id = Column(Integer, ForeignKey("outcomes.id"), index=True)
+    field_path = Column(String(300), nullable=False, index=True)
+    value = Column(JSON, nullable=False)
+    page_number = Column(Integer, nullable=False)
+    source_quote = Column(Text, nullable=False)
+    source_sha256 = Column(String(64), nullable=False)
+    recorded_by = Column(String(100), nullable=False)
+    created_at = Column(DateTime, default=utcnow, nullable=False)
+
+
+class ExtractionVerification(Base):
+    """Append-only independent verification of a study extraction."""
+
+    __tablename__ = "extraction_verifications"
+
+    id = Column(Integer, primary_key=True, index=True)
+    project_id = Column(Integer, ForeignKey("projects.id"), nullable=False, index=True)
+    study_id = Column(Integer, ForeignKey("studies.id"), nullable=False, index=True)
+    reviewer_id = Column(String(100), nullable=False, index=True)
+    decision = Column(String(20), nullable=False)  # approve or reject
+    notes = Column(Text)
+    created_at = Column(DateTime, default=utcnow, nullable=False)
+
+
+class ExtractionAdjudication(Base):
+    """Independent resolution of conflicting extraction checks."""
+
+    __tablename__ = "extraction_adjudications"
+
+    id = Column(Integer, primary_key=True, index=True)
+    project_id = Column(Integer, ForeignKey("projects.id"), nullable=False, index=True)
+    study_id = Column(Integer, ForeignKey("studies.id"), nullable=False, index=True)
+    decision = Column(String(20), nullable=False)
+    rationale = Column(Text, nullable=False)
+    adjudicator_id = Column(String(100), nullable=False)
+    created_at = Column(DateTime, default=utcnow, nullable=False)
 
 
 class Outcome(Base):
@@ -287,7 +425,7 @@ class Outcome(Base):
     effect_size_type = Column(String(50))  # smd, log_or, log_rr, log_hr
 
     # Timestamps
-    created_at = Column(DateTime, default=datetime.utcnow)
+    created_at = Column(DateTime, default=utcnow)
 
     # Relationships
     study = relationship("Study", back_populates="outcomes")
@@ -344,7 +482,7 @@ class Analysis(Base):
     funnel_plot_path = Column(String(1000))
 
     # Timestamps
-    created_at = Column(DateTime, default=datetime.utcnow)
+    created_at = Column(DateTime, default=utcnow)
 
     # Relationships
     project = relationship("Project", back_populates="analyses")
@@ -376,8 +514,20 @@ def get_session_local():
 
 
 def create_tables():
-    """Create all database tables."""
+    """Deprecated test helper; production startup uses Alembic migrations."""
     Base.metadata.create_all(bind=get_engine())
+
+
+def run_migrations() -> None:
+    """Upgrade the configured database to the exact application schema."""
+    from alembic import command
+    from alembic.config import Config
+
+    config_path = Path(__file__).resolve().parents[2] / "alembic.ini"
+    config = Config(str(config_path))
+    config.set_main_option("script_location", str(config_path.parent / "migrations"))
+    config.set_main_option("sqlalchemy.url", get_settings().database_url)
+    command.upgrade(config, "head")
 
 
 def get_db() -> Generator[Session, None, None]:

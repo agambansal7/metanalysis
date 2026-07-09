@@ -106,24 +106,11 @@ class CochraneClient:
                 "query_used": query,
             }
         except Exception as e:
-            logger.warning(f"Cochrane API search failed: {e}, trying alternative method")
-
-            # Fall back to web scraping approach (limited functionality)
-            try:
-                articles = await self._search_web(query, max_results)
-                return {
-                    "count": len(articles),
-                    "articles": articles,
-                    "query_used": query,
-                }
-            except Exception as e2:
-                logger.error(f"Cochrane search failed completely: {e2}")
-                return {
-                    "count": 0,
-                    "articles": [],
-                    "query_used": query,
-                    "error": str(e2),
-                }
+            # A zero-result search and a failed search are scientifically
+            # different. Do not substitute brittle web scraping or record a
+            # failed retrieval as zero evidence.
+            logger.error(f"Cochrane API search failed: {e}")
+            raise RuntimeError("Cochrane retrieval failed") from e
 
     async def _search_api(
         self,

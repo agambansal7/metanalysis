@@ -26,6 +26,8 @@ from app.services.enhanced_search import (
     SearchFilters,
     ArticleDeduplicator,
 )
+from app.security import Principal, require_api_key
+from app.services.governance import append_audit_event, require_signed_protocol
 
 router = APIRouter()
 
@@ -65,6 +67,7 @@ async def generate_and_save_strategy(
 async def execute_search(
     request: ExecuteSearchRequest,
     background_tasks: BackgroundTasks,
+    principal: Principal = Depends(require_api_key),
     db: Session = Depends(get_db),
 ):
     """
@@ -77,14 +80,25 @@ async def execute_search(
     if not project:
         raise HTTPException(status_code=404, detail="Project not found")
 
-    # Generate strategy if no query provided
-    if not request.query:
-        generator = SearchStrategyGenerator()
-        strategy = await generator.generate_strategy(project.research_question)
-        pubmed_query = strategy['pubmed_query']
-        cochrane_query = strategy['cochrane_query']
-        project.pico = strategy.get('pico')
-    else:
+    protocol = require_signed_protocol(db, request.project_id)
+    signed_strategy = protocol.content["search_strategy"]
+    required_databases = [request.database] if request.database != "both" else ["pubmed", "cochrane"]
+    missing_queries = [name for name in required_databases if not signed_strategy.get(name)]
+    if missing_queries:
+        raise HTTPException(
+            status_code=422,
+            detail=f"Signed protocol lacks search queries for: {', '.join(missing_queries)}",
+        )
+
+    pubmed_query = signed_strategy.get("pubmed")
+    cochrane_query = signed_strategy.get("cochrane")
+    if request.query:
+        allowed = {signed_strategy[name] for name in required_databases}
+        if request.query not in allowed or len(allowed) != 1:
+            raise HTTPException(
+                status_code=409,
+                detail="Requested query differs from the signed protocol search strategy",
+            )
         pubmed_query = request.query
         cochrane_query = request.query
 
@@ -105,6 +119,24 @@ async def execute_search(
             project, cochrane_query, request.max_results, db
         )
         results["searches"].append(cochrane_result)
+
+    append_audit_event(
+        db,
+        project_id=request.project_id,
+        actor_id=principal.subject,
+        event_type="search.executed",
+        entity_type="protocol",
+        entity_id=protocol.id,
+        payload={
+            "protocol_version": protocol.version,
+            "database": request.database,
+            "queries": {
+                "pubmed": pubmed_query if request.database in ["pubmed", "both"] else None,
+                "cochrane": cochrane_query if request.database in ["cochrane", "both"] else None,
+            },
+            "max_results": request.max_results,
+        },
+    )
 
     # Update project status
     project.status = "searching"
@@ -129,15 +161,16 @@ async def _execute_pubmed_search(
     """Execute PubMed search and store results."""
     client = PubMedClient()
 
-    # Search and fetch articles
-    articles = await client.search_and_fetch(query, max_results)
+    # Search and fetch articles while retaining the true source result count.
+    search_result = await client.search(query, max_results)
+    articles = await client.fetch_details(search_result["pmids"])
 
     # Create search record
     search = Search(
         project_id=project.id,
         database="pubmed",
         query=query,
-        total_results=len(articles),
+        total_results=search_result["count"],
         fetched_results=len(articles),
     )
     db.add(search)
@@ -167,12 +200,12 @@ async def _execute_pubmed_search(
             db.add(article)
             new_articles += 1
 
-    db.commit()
+    db.flush()
 
     return {
         "database": "pubmed",
         "query": query,
-        "total_found": len(articles),
+        "total_found": search_result["count"],
         "new_articles": new_articles,
     }
 
@@ -230,7 +263,7 @@ async def _execute_cochrane_search(
             db.add(article)
             new_articles += 1
 
-    db.commit()
+    db.flush()
 
     return {
         "database": "cochrane",
@@ -383,6 +416,7 @@ async def refine_search_query(
 async def execute_enhanced_search(
     request: EnhancedSearchRequest,
     background_tasks: BackgroundTasks,
+    principal: Principal = Depends(require_api_key),
     db: Session = Depends(get_db),
 ):
     """
@@ -399,14 +433,31 @@ async def execute_enhanced_search(
     if not project:
         raise HTTPException(status_code=404, detail="Project not found")
 
-    # Generate strategy if no query provided
-    if not request.query:
-        generator = SearchStrategyGenerator()
-        strategy = await generator.generate_strategy(project.research_question)
-        query = strategy['pubmed_query']
-        project.pico = strategy.get('pico')
-    else:
-        query = request.query
+    protocol = require_signed_protocol(db, request.project_id)
+    signed_strategy = protocol.content["search_strategy"]
+    missing_queries = [name for name in request.databases if not signed_strategy.get(name)]
+    if missing_queries:
+        raise HTTPException(
+            status_code=422,
+            detail=f"Signed protocol lacks search queries for: {', '.join(missing_queries)}",
+        )
+    protocol_queries = {signed_strategy[name] for name in request.databases}
+    if len(protocol_queries) != 1:
+        raise HTTPException(
+            status_code=422,
+            detail=(
+                "Enhanced search accepts one shared query, but the signed protocol contains "
+                "database-specific queries; execute each database separately."
+            ),
+        )
+    protocol_query = next(iter(protocol_queries))
+
+    if request.query and request.query != protocol_query:
+        raise HTTPException(
+            status_code=409,
+            detail="Requested query differs from the signed protocol search strategy",
+        )
+    query = protocol_query
 
     # Prepare filters
     filters = None
@@ -474,6 +525,22 @@ async def execute_enhanced_search(
             fetched_results=len(db_articles),
         )
         db.add(search)
+
+    append_audit_event(
+        db,
+        project_id=request.project_id,
+        actor_id=principal.subject,
+        event_type="search.executed",
+        entity_type="protocol",
+        entity_id=protocol.id,
+        payload={
+            "protocol_version": protocol.version,
+            "databases": request.databases,
+            "query": query,
+            "max_results": request.max_results,
+            "filters": request.filters.model_dump() if request.filters else None,
+        },
+    )
 
     db.commit()
 

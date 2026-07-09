@@ -3,21 +3,31 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>AI Systematic Review System</title>
+    <title>Metanalysis Review Workbench</title>
     <link href="https://cdn.jsdelivr.net/npm/tailwindcss@2.2.19/dist/tailwind.min.css" rel="stylesheet">
     <link rel="stylesheet" href="css/styles.css">
 </head>
 <body class="bg-gray-100 min-h-screen">
     <!-- Navigation -->
-    <nav class="bg-blue-600 text-white shadow-lg">
+    <nav class="app-nav text-white shadow-lg">
         <div class="container mx-auto px-4 py-3">
-            <div class="flex items-center justify-between">
-                <h1 class="text-xl font-bold">AI Systematic Review</h1>
-                <div class="flex space-x-4">
-                    <button onclick="showSection('projects')" class="nav-link hover:text-blue-200">Projects</button>
-                    <button onclick="showSection('search')" class="nav-link hover:text-blue-200">Search</button>
-                    <button onclick="showSection('screening')" class="nav-link hover:text-blue-200">Screening</button>
-                    <button onclick="showSection('analysis')" class="nav-link hover:text-blue-200">Analysis</button>
+            <div class="nav-grid">
+                <div class="brand-lockup">
+                    <div class="brand-mark">M</div>
+                    <div>
+                        <h1 class="text-xl font-bold">Metanalysis Workbench</h1>
+                        <p class="nav-subtitle">Protocol-first systematic reviews & meta-analysis</p>
+                    </div>
+                </div>
+                <div class="nav-actions">
+                    <button onclick="showSection('projects')" data-section="projects" class="nav-link active">Projects</button>
+                    <button onclick="showSection('governance')" data-section="governance" class="nav-link">Governance</button>
+                    <button onclick="showSection('search')" data-section="search" class="nav-link">Search</button>
+                    <button onclick="showSection('screening')" data-section="screening" class="nav-link">Screening</button>
+                    <button onclick="showSection('analysis')" data-section="analysis" class="nav-link">Analysis & Reports</button>
+                    <button onclick="clearApiKey()" class="nav-link nav-link-muted" title="Clear the current session API key so another reviewer can sign in">
+                        Switch reviewer
+                    </button>
                 </div>
             </div>
         </div>
@@ -27,10 +37,34 @@
     <main class="container mx-auto px-4 py-8">
         <!-- Projects Section -->
         <section id="projects-section" class="section">
-            <div class="bg-white rounded-lg shadow-md p-6">
+            <div class="hero-panel mb-8">
+                <div>
+                    <span class="eyebrow">Publication-grade evidence synthesis</span>
+                    <h2>Run systematic reviews with guardrails, not guesswork.</h2>
+                    <p>
+                        Signed protocols, reproducible searches, independent dual screening,
+                        page-linked extraction evidence, pre-specified analysis, and audited
+                        deterministic reports are all part of the workflow.
+                    </p>
+                    <div class="hero-actions">
+                        <button onclick="showNewProjectModal()" class="btn-primary">Start a review</button>
+                        <button onclick="showSection('governance')" class="btn-secondary">Check readiness</button>
+                    </div>
+                </div>
+                <div class="workflow-card">
+                    <div class="workflow-step complete">1. Protocol</div>
+                    <div class="workflow-step">2. Search</div>
+                    <div class="workflow-step">3. Dual screening</div>
+                    <div class="workflow-step">4. Evidence extraction</div>
+                    <div class="workflow-step">5. Meta-analysis</div>
+                    <div class="workflow-step">6. PRISMA report</div>
+                </div>
+            </div>
+
+            <div class="content-card">
                 <div class="flex justify-between items-center mb-6">
                     <h2 class="text-2xl font-bold text-gray-800">Systematic Review Projects</h2>
-                    <button onclick="showNewProjectModal()" class="bg-blue-600 text-white px-4 py-2 rounded-lg hover:bg-blue-700">
+                    <button onclick="showNewProjectModal()" class="btn-primary compact">
                         + New Project
                     </button>
                 </div>
@@ -40,14 +74,84 @@
             </div>
         </section>
 
+        <!-- Governance Section -->
+        <section id="governance-section" class="section hidden">
+            <div class="section-heading">
+                <span class="eyebrow">Protocol, audit, and publication gates</span>
+                <h2>Governance & Readiness</h2>
+                <p>Make the review reproducible before records are searched, screened, analyzed, or exported.</p>
+            </div>
+
+            <div class="content-card mb-6">
+                <label class="block text-gray-700 font-medium mb-2">Select Project</label>
+                <select id="governance-project-id" class="form-control" onchange="loadGovernanceProject()">
+                    <option value="">-- Select Project --</option>
+                </select>
+            </div>
+
+            <div id="governance-content" class="hidden grid lg:grid-cols-3 gap-6">
+                <div class="lg:col-span-2 space-y-6">
+                    <div class="content-card">
+                        <div class="flex justify-between items-start gap-4 mb-4">
+                            <div>
+                                <h3 class="text-xl font-bold text-gray-800">Protocol Builder</h3>
+                                <p class="text-gray-600 text-sm mt-1">
+                                    Edit the JSON protocol, save a draft version, then sign it. Searches and analyses must match the latest signed protocol.
+                                </p>
+                            </div>
+                            <button onclick="seedProtocolTemplate()" class="btn-secondary compact">Use safe template</button>
+                        </div>
+                        <textarea id="protocol-editor" class="code-editor" spellcheck="false"></textarea>
+                        <div class="grid md:grid-cols-2 gap-4 mt-4">
+                            <input type="text" id="protocol-amendment-reason" class="form-control" placeholder="Amendment reason, required after a signed protocol">
+                            <div class="flex gap-3">
+                                <button onclick="saveProtocolDraft()" class="btn-secondary flex-1">Save draft</button>
+                                <button onclick="signSelectedProtocol()" class="btn-primary flex-1">Sign latest draft</button>
+                            </div>
+                        </div>
+                    </div>
+
+                    <div class="content-card">
+                        <h3 class="text-xl font-bold text-gray-800 mb-4">Protocol Versions</h3>
+                        <div id="protocol-versions" class="space-y-3"></div>
+                    </div>
+                </div>
+
+                <aside class="space-y-6">
+                    <div class="content-card">
+                        <h3 class="text-xl font-bold text-gray-800 mb-4">Publication Readiness</h3>
+                        <div id="readiness-panel"></div>
+                    </div>
+
+                    <div class="content-card">
+                        <h3 class="text-xl font-bold text-gray-800 mb-4">Audit Chain</h3>
+                        <div id="audit-panel" class="text-sm text-gray-700"></div>
+                        <button onclick="loadAuditStatus()" class="btn-secondary compact mt-4 w-full">Verify audit chain</button>
+                    </div>
+
+                    <div class="safety-note">
+                        <strong>Reviewer identity:</strong> each independent reviewer must use a different configured API key.
+                        Use “Switch reviewer” in the navigation before the second reviewer records decisions.
+                    </div>
+                </aside>
+            </div>
+        </section>
+
         <!-- Search Section -->
         <section id="search-section" class="section hidden">
-            <div class="bg-white rounded-lg shadow-md p-6">
+            <div class="content-card">
                 <h2 class="text-2xl font-bold text-gray-800 mb-6">Literature Search</h2>
+                <div class="gate-banner mb-6">
+                    <div>
+                        <strong>Signed protocol required.</strong>
+                        The backend will only run searches that exactly match the latest signed protocol search strategy.
+                    </div>
+                    <button onclick="showSection('governance')" class="btn-secondary compact">Open governance</button>
+                </div>
 
                 <div id="search-project-select" class="mb-6">
                     <label class="block text-gray-700 font-medium mb-2">Select Project</label>
-                    <select id="search-project-id" class="w-full p-3 border rounded-lg" onchange="loadSearchProject()">
+                    <select id="search-project-id" class="form-control" onchange="loadSearchProject()">
                         <option value="">-- Select Project --</option>
                     </select>
                 </div>
@@ -122,12 +226,19 @@
 
         <!-- Screening Section -->
         <section id="screening-section" class="section hidden">
-            <div class="bg-white rounded-lg shadow-md p-6">
+            <div class="content-card">
                 <h2 class="text-2xl font-bold text-gray-800 mb-6">Article Screening</h2>
+                <div class="gate-banner mb-6">
+                    <div>
+                        <strong>Dual independent review.</strong>
+                        AI can prioritize records, but final include/exclude decisions require two human reviewers or adjudication.
+                    </div>
+                    <button onclick="clearApiKey()" class="btn-secondary compact">Switch reviewer</button>
+                </div>
 
                 <div class="mb-6">
                     <label class="block text-gray-700 font-medium mb-2">Select Project</label>
-                    <select id="screening-project-id" class="w-full p-3 border rounded-lg" onchange="loadScreeningProject()">
+                    <select id="screening-project-id" class="form-control" onchange="loadScreeningProject()">
                         <option value="">-- Select Project --</option>
                     </select>
                 </div>
@@ -146,11 +257,11 @@
 
                     <!-- Action Buttons -->
                     <div class="mb-6 flex gap-4">
-                        <button onclick="startBatchScreening()" class="bg-green-600 text-white px-4 py-2 rounded-lg hover:bg-green-700">
-                            Start AI Screening
+                        <button onclick="startBatchScreening()" class="btn-primary compact">
+                            Run AI prioritization
                         </button>
-                        <button onclick="bulkConfirmIncludes()" class="bg-blue-600 text-white px-4 py-2 rounded-lg hover:bg-blue-700">
-                            Bulk Confirm Includes
+                        <button onclick="showToast('Bulk AI confirmation is disabled; record-level independent review is required.', 'info')" class="btn-secondary compact">
+                            Why no bulk confirm?
                         </button>
                     </div>
 
@@ -182,12 +293,13 @@
 
         <!-- Analysis Section -->
         <section id="analysis-section" class="section hidden">
-            <div class="bg-white rounded-lg shadow-md p-6">
+            <div class="content-card">
                 <h2 class="text-2xl font-bold text-gray-800 mb-6">Meta-Analysis</h2>
+                <div id="analysis-readiness-panel" class="mb-6 hidden"></div>
 
                 <div class="mb-6">
                     <label class="block text-gray-700 font-medium mb-2">Select Project</label>
-                    <select id="analysis-project-id" class="w-full p-3 border rounded-lg" onchange="loadAnalysisProject()">
+                    <select id="analysis-project-id" class="form-control" onchange="loadAnalysisProject()">
                         <option value="">-- Select Project --</option>
                     </select>
                 </div>

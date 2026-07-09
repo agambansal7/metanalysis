@@ -2,13 +2,24 @@
 Study management API endpoints.
 """
 
+import hashlib
 import logging
 from typing import List, Optional
 
+import fitz
 from fastapi import APIRouter, Depends, File, HTTPException, UploadFile
 from sqlalchemy.orm import Session
 
-from app.models.database import Article, Outcome, Project, Screening, Study, get_db
+from app.config import get_settings
+from app.models.database import (
+    Article,
+    EvidenceSource,
+    Outcome,
+    Project,
+    Screening,
+    Study,
+    get_db,
+)
 from app.models.schemas import (
     OutcomeCreate,
     OutcomeResponse,
@@ -16,16 +27,65 @@ from app.models.schemas import (
     StudyCreate,
     StudyResponse,
     StudyUpdate,
+    ExtractionVerificationCreate,
     VisionExtractionRequest,
     VisionExtractionResponse,
 )
 from app.services.data_extractor import DataExtractor
 from app.services.pdf_processor import PDFProcessor
 from app.services.vision_pdf_extractor import VisionPDFExtractor
+from app.security import Principal, require_api_key
+from app.services.governance import append_audit_event
+from app.routers.governance import submit_extraction_verification
 
 logger = logging.getLogger(__name__)
 
 router = APIRouter()
+
+
+async def _read_validated_pdf(file: UploadFile) -> tuple[bytes, str]:
+    """Read an upload with a hard cap, then validate its actual PDF structure."""
+    filename = file.filename or "upload.pdf"
+    if not filename.lower().endswith(".pdf"):
+        raise HTTPException(status_code=415, detail="Filename must use the .pdf extension")
+
+    if file.content_type and file.content_type not in {
+        "application/pdf",
+        "application/octet-stream",
+    }:
+        raise HTTPException(status_code=415, detail="Upload content type must be application/pdf")
+
+    max_bytes = get_settings().max_upload_bytes
+    chunks: list[bytes] = []
+    size = 0
+    while chunk := await file.read(1024 * 1024):
+        size += len(chunk)
+        if size > max_bytes:
+            raise HTTPException(
+                status_code=413,
+                detail=f"PDF exceeds the configured {max_bytes}-byte upload limit",
+            )
+        chunks.append(chunk)
+
+    content = b"".join(chunks)
+    if not content or b"%PDF-" not in content[:1024]:
+        raise HTTPException(status_code=415, detail="Upload does not contain a valid PDF header")
+
+    try:
+        document = fitz.open(stream=content, filetype="pdf")
+        try:
+            if document.needs_pass:
+                raise HTTPException(status_code=422, detail="Encrypted PDFs are not supported")
+            if document.page_count < 1:
+                raise HTTPException(status_code=422, detail="PDF contains no pages")
+        finally:
+            document.close()
+    except HTTPException:
+        raise
+    except Exception as exc:
+        raise HTTPException(status_code=422, detail="PDF structure is invalid or corrupted") from exc
+
+    return content, hashlib.sha256(content).hexdigest()
 
 
 @router.post("/{project_id}/upload-pdf")
@@ -47,13 +107,20 @@ async def upload_pdf(
     if not project:
         raise HTTPException(status_code=404, detail="Project not found")
 
-    if not file.filename.lower().endswith('.pdf'):
-        raise HTTPException(status_code=400, detail="File must be a PDF")
+    if article_id is not None:
+        article = db.query(Article).filter(
+            Article.id == article_id,
+            Article.project_id == project_id,
+        ).first()
+        if not article:
+            raise HTTPException(status_code=404, detail="Article not found in this project")
 
-    # Save PDF
+    # Validate before persisting any data or file.
     pdf_processor = PDFProcessor()
-    content = await file.read()
-    filename, filepath = pdf_processor.save_uploaded_pdf(content, file.filename, project_id)
+    content, pdf_sha256 = await _read_validated_pdf(file)
+    filename, filepath = pdf_processor.save_uploaded_pdf(
+        content, file.filename or "upload.pdf", project_id
+    )
 
     # Create study record
     study = Study(
@@ -61,6 +128,7 @@ async def upload_pdf(
         article_id=article_id,
         pdf_filename=filename,
         pdf_path=filepath,
+        pdf_sha256=pdf_sha256,
     )
     db.add(study)
     db.commit()
@@ -69,6 +137,7 @@ async def upload_pdf(
     return {
         "study_id": study.id,
         "filename": filename,
+        "sha256": pdf_sha256,
         "message": "PDF uploaded successfully. Use /studies/{study_id}/extract to extract data.",
     }
 
@@ -115,6 +184,17 @@ async def extract_study_data(
         study_id,
     )
 
+    # Re-extraction replaces the prior machine extraction atomically and
+    # invalidates all prior evidence/verification tied to those values.
+    old_outcome_ids = [outcome.id for outcome in study.outcomes]
+    if old_outcome_ids:
+        db.query(EvidenceSource).filter(
+            EvidenceSource.outcome_id.in_(old_outcome_ids)
+        ).delete(synchronize_session=False)
+        db.query(Outcome).filter(Outcome.id.in_(old_outcome_ids)).delete(
+            synchronize_session=False
+        )
+    study.extraction_verified = False
     for outcome_data in outcomes_data:
         outcome = Outcome(**outcome_data)
         db.add(outcome)
@@ -162,6 +242,7 @@ async def get_study(
 async def update_study(
     study_id: int,
     update: StudyUpdate,
+    principal: Principal = Depends(require_api_key),
     db: Session = Depends(get_db),
 ):
     """Update study data (for manual corrections)."""
@@ -172,6 +253,17 @@ async def update_study(
     update_data = update.model_dump(exclude_unset=True)
     for key, value in update_data.items():
         setattr(study, key, value)
+
+    study.extraction_verified = False
+    append_audit_event(
+        db,
+        project_id=study.project_id,
+        actor_id=principal.subject,
+        event_type="extraction.study_corrected",
+        entity_type="study",
+        entity_id=study.id,
+        payload={"fields": sorted(update_data)},
+    )
 
     db.commit()
     db.refresh(study)
@@ -198,17 +290,21 @@ async def delete_study(
 @router.post("/study/{study_id}/verify")
 async def verify_study(
     study_id: int,
+    principal: Principal = Depends(require_api_key),
     db: Session = Depends(get_db),
 ):
-    """Mark study extraction as verified."""
+    """Record one independent extraction approval (two are required)."""
     study = db.query(Study).filter(Study.id == study_id).first()
     if not study:
         raise HTTPException(status_code=404, detail="Study not found")
 
-    study.extraction_verified = True
-    db.commit()
-
-    return {"message": "Study verified"}
+    return await submit_extraction_verification(
+        project_id=study.project_id,
+        study_id=study.id,
+        request=ExtractionVerificationCreate(decision="approve"),
+        principal=principal,
+        db=db,
+    )
 
 
 # Outcome endpoints
@@ -217,6 +313,7 @@ async def verify_study(
 async def add_outcome(
     study_id: int,
     outcome: OutcomeCreate,
+    principal: Principal = Depends(require_api_key),
     db: Session = Depends(get_db),
 ):
     """Add an outcome to a study."""
@@ -229,6 +326,17 @@ async def add_outcome(
         **outcome.model_dump(exclude={'study_id'}),
     )
     db.add(db_outcome)
+    study.extraction_verified = False
+    db.flush()
+    append_audit_event(
+        db,
+        project_id=study.project_id,
+        actor_id=principal.subject,
+        event_type="extraction.outcome_added",
+        entity_type="outcome",
+        entity_id=db_outcome.id,
+        payload={"study_id": study.id, "name": db_outcome.name},
+    )
     db.commit()
     db.refresh(db_outcome)
 
@@ -249,6 +357,7 @@ async def get_study_outcomes(
 async def update_outcome(
     outcome_id: int,
     update: OutcomeUpdate,
+    principal: Principal = Depends(require_api_key),
     db: Session = Depends(get_db),
 ):
     """Update an outcome."""
@@ -260,6 +369,17 @@ async def update_outcome(
     for key, value in update_data.items():
         setattr(outcome, key, value)
 
+    outcome.study.extraction_verified = False
+    append_audit_event(
+        db,
+        project_id=outcome.study.project_id,
+        actor_id=principal.subject,
+        event_type="extraction.outcome_corrected",
+        entity_type="outcome",
+        entity_id=outcome.id,
+        payload={"fields": sorted(update_data)},
+    )
+
     db.commit()
     db.refresh(outcome)
 
@@ -269,6 +389,7 @@ async def update_outcome(
 @router.delete("/outcome/{outcome_id}")
 async def delete_outcome(
     outcome_id: int,
+    principal: Principal = Depends(require_api_key),
     db: Session = Depends(get_db),
 ):
     """Delete an outcome."""
@@ -276,6 +397,17 @@ async def delete_outcome(
     if not outcome:
         raise HTTPException(status_code=404, detail="Outcome not found")
 
+    study = outcome.study
+    study.extraction_verified = False
+    append_audit_event(
+        db,
+        project_id=study.project_id,
+        actor_id=principal.subject,
+        event_type="extraction.outcome_deleted",
+        entity_type="outcome",
+        entity_id=outcome.id,
+        payload={"study_id": study.id, "name": outcome.name},
+    )
     db.delete(outcome)
     db.commit()
 
@@ -440,7 +572,14 @@ async def extract_with_vision(
             study.rob_missing_data = rob.get("missing_data", {}).get("judgment")
             study.rob_measurement = rob.get("measurement", {}).get("judgment")
             study.rob_selection = rob.get("selection", {}).get("judgment")
-            study.rob_overall = extracted.get("overall_rob")
+            study.rob_overall = rob.get("overall") or extracted.get("overall_rob")
+
+        # Replace prior machine extraction; mixing passes would double-count outcomes.
+        old_outcome_ids = [outcome.id for outcome in study.outcomes]
+        if old_outcome_ids:
+            db.query(EvidenceSource).filter(EvidenceSource.outcome_id.in_(old_outcome_ids)).delete()
+            db.query(Outcome).filter(Outcome.id.in_(old_outcome_ids)).delete()
+        study.extraction_verified = False
 
         # Create outcomes from extraction
         outcomes_extracted = 0
@@ -606,6 +745,7 @@ async def submit_human_verification(
     study_id: int,
     corrections: StudyUpdate,
     verified: bool = True,
+    principal: Principal = Depends(require_api_key),
     db: Session = Depends(get_db),
 ):
     """
@@ -625,15 +765,33 @@ async def submit_human_verification(
     for key, value in update_data.items():
         setattr(study, key, value)
 
-    # Mark as verified
-    study.extraction_verified = verified
-
+    study.extraction_verified = False
+    append_audit_event(
+        db,
+        project_id=study.project_id,
+        actor_id=principal.subject,
+        event_type="extraction.study_corrected",
+        entity_type="study",
+        entity_id=study.id,
+        payload={"fields": sorted(update_data)},
+    )
     db.commit()
     db.refresh(study)
+
+    verification = None
+    if verified:
+        verification = await submit_extraction_verification(
+            project_id=study.project_id,
+            study_id=study.id,
+            request=ExtractionVerificationCreate(decision="approve"),
+            principal=principal,
+            db=db,
+        )
 
     return {
         "study_id": study_id,
         "extraction_verified": study.extraction_verified,
         "corrections_applied": list(update_data.keys()),
-        "message": "Study extraction verified and updated",
+        "verification": verification,
+        "message": "Corrections saved; independent dual verification is required",
     }

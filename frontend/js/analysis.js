@@ -16,24 +16,30 @@ async function loadAnalysisProject() {
 
         // Get project summary
         const summaryResponse = await fetch(`${API_BASE}/projects/${projectId}/summary`);
+        if (!summaryResponse.ok) throw new Error(await apiErrorMessage(summaryResponse));
         const summary = await summaryResponse.json();
 
         displayProjectSummary(summary);
+        await loadPublicationReadiness(projectId, 'analysis-readiness-panel');
+        document.getElementById('analysis-readiness-panel').classList.remove('hidden');
 
         // Get studies
         const studiesResponse = await fetch(`${API_BASE}/studies/${projectId}`);
+        if (!studiesResponse.ok) throw new Error(await apiErrorMessage(studiesResponse));
         analysisStudies = await studiesResponse.json();
 
         displayStudies();
 
         // Get available outcomes
         const outcomesResponse = await fetch(`${API_BASE}/analysis/${projectId}/available-outcomes`);
+        if (!outcomesResponse.ok) throw new Error(await apiErrorMessage(outcomesResponse));
         const outcomes = await outcomesResponse.json();
 
         populateOutcomeSelect(outcomes);
 
         // Get existing analyses
         const analysesResponse = await fetch(`${API_BASE}/analysis/${projectId}`);
+        if (!analysesResponse.ok) throw new Error(await apiErrorMessage(analysesResponse));
         analysisResults = await analysesResponse.json();
 
         if (analysisResults.length > 0) {
@@ -207,10 +213,7 @@ async function runMetaAnalysis() {
             }),
         });
 
-        if (!response.ok) {
-            const error = await response.json();
-            throw new Error(error.detail || 'Analysis failed');
-        }
+        if (!response.ok) throw new Error(await apiErrorMessage(response));
 
         const result = await response.json();
 
@@ -357,7 +360,7 @@ async function generateReport() {
             }),
         });
 
-        if (!response.ok) throw new Error('Report generation failed');
+        if (!response.ok) throw new Error(await apiErrorMessage(response));
 
         const result = await response.json();
 
@@ -368,7 +371,7 @@ async function generateReport() {
         window.open(downloadUrl, '_blank');
 
     } catch (error) {
-        showToast('Error generating report', 'error');
+        showToast(error.message || 'Error generating report', 'error');
         console.error(error);
     } finally {
         hideLoading();
@@ -387,7 +390,7 @@ async function generatePRISMA() {
             method: 'POST',
         });
 
-        if (!response.ok) throw new Error('PRISMA generation failed');
+        if (!response.ok) throw new Error(await apiErrorMessage(response));
 
         const result = await response.json();
 
@@ -398,7 +401,7 @@ async function generatePRISMA() {
         window.open(downloadUrl, '_blank');
 
     } catch (error) {
-        showToast('Error generating PRISMA', 'error');
+        showToast(error.message || 'Error generating PRISMA', 'error');
         console.error(error);
     } finally {
         hideLoading();

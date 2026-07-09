@@ -2,6 +2,84 @@
 
 const API_BASE = '/api';
 
+// Local-session credential handling. Production deployments should place an
+// identity-aware proxy in front of the API rather than share browser API keys.
+const nativeFetch = window.fetch.bind(window);
+let apiKeyRequest = null;
+window.fetch = async function authenticatedFetch(resource, options = {}) {
+    const url = typeof resource === 'string' ? resource : resource.url;
+    const apiUrl = url.startsWith('/api') || url.includes('/api/');
+    if (!apiUrl) return nativeFetch(resource, options);
+
+    const key = await getSessionApiKey();
+    const headers = new Headers(options.headers || {});
+    headers.set('X-API-Key', key);
+    const response = await nativeFetch(resource, { ...options, headers });
+    if (response.status === 401) sessionStorage.removeItem('metanalysisApiKey');
+    return response;
+};
+
+async function getSessionApiKey() {
+    const existing = sessionStorage.getItem('metanalysisApiKey');
+    if (existing) return existing;
+    if (!apiKeyRequest) {
+        apiKeyRequest = requestTextInput({
+            title: 'Reviewer API key',
+            message: 'Enter your configured API key. It stays in this browser session only and identifies reviewer actions in the audit trail.',
+            placeholder: 'X-API-Key',
+            secret: true,
+            required: true,
+        }).finally(() => {
+            apiKeyRequest = null;
+        });
+    }
+    const key = await apiKeyRequest;
+    if (!key) throw new Error('API key is required');
+    sessionStorage.setItem('metanalysisApiKey', key);
+    return key;
+}
+
+function requestTextInput({ title, message, placeholder = '', secret = false, required = false }) {
+    return new Promise(resolve => {
+        const modal = document.createElement('div');
+        modal.className = 'fixed inset-0 bg-black/70 flex items-center justify-center z-50';
+        modal.innerHTML = `
+            <div class="glass-card rounded-2xl p-6 w-full max-w-lg mx-4">
+                <h3 class="font-heading text-xl font-bold mb-2">${escapeHtml(title)}</h3>
+                <p class="text-sm text-white/60 mb-4">${escapeHtml(message)}</p>
+                <input id="runtime-input-field" class="input-dark w-full rounded-lg px-3 py-3" type="${secret ? 'password' : 'text'}" placeholder="${escapeHtml(placeholder)}">
+                <div class="flex justify-end gap-3 mt-5">
+                    <button type="button" class="btn-secondary text-white px-4 py-2 rounded-lg" data-action="cancel">Cancel</button>
+                    <button type="button" class="btn-primary text-white px-4 py-2 rounded-lg" data-action="submit">Continue</button>
+                </div>
+            </div>
+        `;
+        document.body.appendChild(modal);
+        const input = modal.querySelector('#runtime-input-field');
+        input.focus();
+        const finish = value => {
+            modal.remove();
+            resolve(value);
+        };
+        modal.querySelector('[data-action="cancel"]').addEventListener('click', () => finish(null));
+        modal.querySelector('[data-action="submit"]').addEventListener('click', () => {
+            const value = input.value.trim();
+            if (required && !value) {
+                input.focus();
+                return;
+            }
+            finish(value || null);
+        });
+        input.addEventListener('keydown', event => {
+            if (event.key === 'Escape') finish(null);
+            if (event.key === 'Enter') {
+                event.preventDefault();
+                modal.querySelector('[data-action="submit"]').click();
+            }
+        });
+    });
+}
+
 // State
 let currentProject = null;
 let projects = [];
@@ -575,23 +653,7 @@ async function setArticleDecision(articleId, decision) {
 }
 
 async function bulkConfirm() {
-    if (!currentProject) return;
-    if (!confirm('Confirm all high-confidence AI decisions?')) return;
-
-    try {
-        showLoading('Bulk confirming...');
-        await fetch(`${API_BASE}/screening/${currentProject.id}/bulk-confirm`, {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ decision_type: 'include', min_confidence: 70 }),
-        });
-        showToast('Bulk confirm complete', 'success');
-        loadScreeningSection();
-    } catch (error) {
-        showToast('Error', 'error');
-    } finally {
-        hideLoading();
-    }
+    showToast('Bulk AI confirmation is disabled. Use record-level dual independent review.', 'info');
 }
 
 // ==================== Analysis ====================

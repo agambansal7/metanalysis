@@ -3,17 +3,17 @@ Report generation service for PRISMA-compliant systematic review reports.
 """
 
 import logging
+import math
 import os
 from datetime import datetime
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
-from anthropic import Anthropic
 from docx import Document
 from docx.shared import Inches, Pt
 from docx.enum.text import WD_ALIGN_PARAGRAPH
 
-from app.config import REPORT_METHODS_PROMPT, REPORT_RESULTS_PROMPT, get_settings
+from app.config import get_settings
 from app.utils.visualizations import create_prisma_diagram
 
 logger = logging.getLogger(__name__)
@@ -24,8 +24,6 @@ class ReportGenerator:
 
     def __init__(self):
         settings = get_settings()
-        self.client = Anthropic(api_key=settings.anthropic_api_key)
-        self.model = settings.claude_model
         self.output_dir = settings.output_dir
 
     async def generate_methods_section(
@@ -33,7 +31,7 @@ class ReportGenerator:
         project_data: Dict[str, Any],
     ) -> str:
         """
-        Generate Methods section using Claude.
+        Generate a deterministic Methods section from audited records.
 
         Args:
             project_data: Dict containing project information
@@ -41,57 +39,32 @@ class ReportGenerator:
         Returns:
             Methods section text
         """
-        # Format search strategy
         searches = project_data.get('searches', [])
-        search_strategy = ""
-        databases = []
-        search_date = None
-
-        for search in searches:
-            db = search.get('database', 'Unknown')
-            databases.append(db)
-            search_strategy += f"\n{db.upper()}:\n{search.get('query', '')}\n"
-            if not search_date:
-                search_date = search.get('search_date', datetime.now().strftime('%Y-%m-%d'))
-
-        # Format PRISMA numbers
-        prisma = project_data.get('prisma', {})
-
-        prompt = REPORT_METHODS_PROMPT.format(
-            research_question=project_data.get('research_question', ''),
-            search_strategy=search_strategy,
-            databases=", ".join(databases) if databases else "PubMed, Cochrane Library",
-            search_date=search_date or datetime.now().strftime('%B %Y'),
-            inclusion_criteria="\n".join(f"- {c}" for c in project_data.get('inclusion_criteria', [])),
-            exclusion_criteria="\n".join(f"- {c}" for c in project_data.get('exclusion_criteria', [])),
-            total_identified=prisma.get('total_identified', 0),
-            duplicates_removed=prisma.get('duplicates_removed', 0),
-            screened=prisma.get('screened', 0),
-            excluded_abstract=prisma.get('excluded_screening', 0),
-            full_text_assessed=prisma.get('full_text_assessed', 0),
-            excluded_full_text=prisma.get('excluded_full_text', 0),
-            included=prisma.get('included', 0),
-            extraction_details=project_data.get('extraction_details', 'Data extraction was performed using a standardized form.'),
-            statistical_methods=project_data.get('statistical_methods', 'Random-effects meta-analysis was performed using the DerSimonian-Laird method.'),
-        )
-
-        try:
-            response = self.client.messages.create(
-                model=self.model,
-                max_tokens=4096,
-                messages=[
-                    {
-                        "role": "user",
-                        "content": prompt,
-                    }
-                ],
-            )
-
-            return response.content[0].text
-
-        except Exception as e:
-            logger.error(f"Error generating methods section: {e}")
-            return f"Error generating methods section: {e}"
+        search_lines = [
+            f"{item.get('database', 'Unknown')} ({item.get('search_date', 'date not recorded')}): "
+            f"{item.get('query', '')}"
+            for item in searches
+        ]
+        inclusion = "; ".join(project_data.get("inclusion_criteria", [])) or "Not recorded"
+        exclusion = "; ".join(project_data.get("exclusion_criteria", [])) or "Not recorded"
+        methods = [
+            f"Protocol. The review followed signed protocol version "
+            f"{project_data.get('protocol_version', 'not recorded')}. Amendments were versioned "
+            "and retained in the audit trail.",
+            f"Eligibility. Inclusion criteria: {inclusion}. Exclusion criteria: {exclusion}.",
+            "Information sources and searches. " + ("\n".join(search_lines) if search_lines else "No searches recorded."),
+            "Selection. Two independent human reviewers assessed each record at title/abstract "
+            "and full-text stages. Conflicts required an independent adjudicator. AI outputs "
+            "were advisory and could not finalize eligibility.",
+            "Data collection and risk of bias. Extracted values were linked to page-level source "
+            "quotes in the content-hashed report. Two independent human approvals, or independent "
+            "adjudication of a conflict, were required before synthesis.",
+            "Synthesis. Fixed-effect analyses used inverse-variance weighting. Random-effects "
+            "analyses estimated between-study variance by REML and used modified Hartung-Knapp-"
+            "Sidik-Jonkman inference. Small-study-effect testing was limited to analyses with at "
+            "least 10 studies; unvalidated trim-and-fill estimates were not reported.",
+        ]
+        return "\n\n".join(methods)
 
     async def generate_results_section(
         self,
@@ -99,7 +72,7 @@ class ReportGenerator:
         analysis_results: List[Dict[str, Any]],
     ) -> str:
         """
-        Generate Results section using Claude.
+        Generate deterministic Results text from stored numerical outputs.
 
         Args:
             project_data: Project information
@@ -130,34 +103,17 @@ class ReportGenerator:
         # Format publication bias
         pub_bias = self._format_publication_bias(analysis_results)
 
-        prompt = REPORT_RESULTS_PROMPT.format(
-            prisma_numbers=self._format_prisma_numbers(project_data.get('prisma', {})),
-            study_characteristics=study_chars,
-            risk_of_bias_summary=rob_summary,
-            meta_analysis_results=ma_results,
-            heterogeneity=heterogeneity,
-            subgroup_analyses=subgroups,
-            sensitivity_analyses=sensitivity,
-            publication_bias=pub_bias,
-        )
-
-        try:
-            response = self.client.messages.create(
-                model=self.model,
-                max_tokens=4096,
-                messages=[
-                    {
-                        "role": "user",
-                        "content": prompt,
-                    }
-                ],
-            )
-
-            return response.content[0].text
-
-        except Exception as e:
-            logger.error(f"Error generating results section: {e}")
-            return f"Error generating results section: {e}"
+        sections = [
+            "Study selection\n" + self._format_prisma_numbers(project_data.get('prisma', {})),
+            "Study characteristics\n" + study_chars,
+            "Risk of bias\n" + rob_summary,
+            "Synthesis results\n" + ma_results,
+            "Heterogeneity\n" + heterogeneity,
+            "Subgroup analyses\n" + subgroups,
+            "Sensitivity analyses\n" + sensitivity,
+            "Small-study effects\n" + pub_bias,
+        ]
+        return "\n\n".join(sections)
 
     def _format_study_characteristics(self, studies: List[Dict]) -> str:
         """Format study characteristics for the prompt."""
@@ -209,15 +165,22 @@ class ReportGenerator:
             if 'error' in result:
                 continue
 
-            effect = result.get('pooled_effect', 0)
-            ci_lower = result.get('pooled_effect_ci_lower', 0)
-            ci_upper = result.get('pooled_effect_ci_upper', 0)
+            effect = result.get('pooled_effect')
+            ci_lower = result.get('pooled_effect_ci_lower')
+            ci_upper = result.get('pooled_effect_ci_upper')
             measure = result.get('effect_measure', 'Effect')
+            if effect is None or ci_lower is None or ci_upper is None:
+                continue
+            if measure in {"OR", "RR", "HR"}:
+                effect, ci_lower, ci_upper = map(math.exp, (effect, ci_lower, ci_upper))
+            p_value = result.get('pooled_effect_p_value')
+            p_text = f"{p_value:.3f}" if p_value is not None else "not available"
+            i_squared = result.get('i_squared')
+            i_text = f"{i_squared:.1f}%" if i_squared is not None else "not available"
 
             line = f"{result.get('outcome_name', 'Outcome')}: "
             line += f"{measure} = {effect:.2f} (95% CI: {ci_lower:.2f} to {ci_upper:.2f}), "
-            line += f"p = {result.get('pooled_effect_p_value', 'NS'):.3f}, "
-            line += f"I² = {result.get('i_squared', 0):.1f}%"
+            line += f"p = {p_text}, I² = {i_text}"
             lines.append(line)
 
         return "\n".join(lines) if lines else "No valid meta-analyses."
