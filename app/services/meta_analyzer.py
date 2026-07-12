@@ -99,6 +99,18 @@ class MetaAnalyzer:
         else:
             pub_bias['note'] = "Insufficient studies for publication bias tests (need 10+)"
 
+        # Leave-one-out sensitivity analysis (>= 3 studies)
+        loo = None
+        if len(effects) >= 3:
+            try:
+                loo_raw = leave_one_out(effects, ses, model=model)
+                for i, r in enumerate(loo_raw):
+                    if i < len(study_labels):
+                        r['omitted'] = study_labels[i]
+                loo = loo_raw
+            except Exception as e:
+                logger.warning(f"leave-one-out failed: {e}")
+
         # Leave-one-out sensitivity analysis
         sensitivity = leave_one_out(effects, ses, model)
         sensitivity_results = []
@@ -129,6 +141,7 @@ class MetaAnalyzer:
             'outcome_name': outcome_name,
             'effect_measure': effect_measure,
             'model': model,
+            'pooling_method': pooled_result.get('method'),
             'n_studies': len(effects),
 
             # Pooled effect
@@ -157,6 +170,7 @@ class MetaAnalyzer:
 
             # Sensitivity analysis
             'sensitivity_results': sensitivity_results,
+            'leave_one_out': loo,
         }
 
     def _extract_effect_data(

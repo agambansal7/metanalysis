@@ -63,63 +63,57 @@ class TestScreeningService:
     def service(self):
         mock_settings = MagicMock()
         mock_settings.anthropic_api_key = "test-key"
-        mock_settings.claude_model = "claude-sonnet-4-20250514"
+        mock_settings.claude_model = "claude-sonnet-5"
+        mock_settings.screening_model = "claude-haiku-4-5-20251001"
+        mock_settings.escalation_model = "claude-sonnet-5"
+        mock_settings.enable_screening_escalation = True
+        mock_settings.screening_escalate_below_confidence = 75
+        mock_settings.screening_articles_per_call = 1
         mock_settings.openai_api_key = "test-key"
         mock_settings.embedding_model = "text-embedding-3-small"
         mock_settings.embedding_dimensions = 1536
         mock_settings.openai_requests_per_minute = 3000
         mock_settings.claude_requests_per_minute = 50
-        mock_settings.auto_include_confidence = 70
-        mock_settings.auto_exclude_confidence = 90
+        mock_settings.screening_concurrency = 8
 
         with patch('app.services.screening_service.get_settings', return_value=mock_settings), \
-             patch('app.services.screening_service.Anthropic'), \
+             patch('app.services.screening_service.AsyncAnthropic'), \
              patch('app.services.embedding_service.get_settings', return_value=mock_settings), \
              patch('app.services.embedding_service.OpenAI'):
             from app.services.screening_service import ScreeningService
             return ScreeningService()
 
-    def test_determine_final_decision_high_confidence_include(self, service):
-        """Test auto-include with high confidence."""
-        decision = service._determine_final_decision("include", 85)
-        assert decision == "include"
-
-    def test_determine_final_decision_high_confidence_exclude(self, service):
-        """Test auto-exclude with very high confidence."""
-        decision = service._determine_final_decision("exclude", 95)
-        assert decision == "exclude"
-
-    def test_determine_final_decision_low_confidence_needs_review(self, service):
-        """Test low confidence requires review."""
-        decision = service._determine_final_decision("include", 50)
-        assert decision is None  # Needs review
-
-    def test_determine_final_decision_maybe_needs_review(self, service):
-        """Test maybe decision requires review."""
-        decision = service._determine_final_decision("maybe", 60)
-        assert decision is None
-
-    def test_determine_final_decision_exclude_below_threshold(self, service):
-        """Test exclude below threshold needs review."""
-        decision = service._determine_final_decision("exclude", 80)
-        assert decision is None  # Needs review (below 90%)
+    @staticmethod
+    def _mock_response(text, include_thinking=True):
+        """Build a Messages-API-shaped response, optionally with a leading thinking block."""
+        blocks = []
+        if include_thinking:
+            thinking = MagicMock()
+            thinking.type = "thinking"
+            thinking.text = None  # thinking blocks have no .text -> must be skipped
+            blocks.append(thinking)
+        text_block = MagicMock()
+        text_block.type = "text"
+        text_block.text = text
+        blocks.append(text_block)
+        resp = MagicMock()
+        resp.content = blocks
+        return resp
 
     @pytest.mark.asyncio
     async def test_screen_article_parses_response(self, service):
-        """Test screening parses Claude response correctly."""
-        mock_response = MagicMock()
-        mock_response.content = [MagicMock(text='''
+        """Screening parses the text block even when a thinking block comes first."""
+        service.client.messages.create = AsyncMock(return_value=self._mock_response('''
         {
             "decision": "include",
             "confidence": 85,
             "reasoning": "RCT comparing SGLT2i to placebo",
+            "exclusion_reason": null,
             "study_type": "RCT",
             "relevant_criteria": ["randomized controlled trial"],
             "red_flags": []
         }
-        ''')]
-
-        service.client.messages.create = MagicMock(return_value=mock_response)
+        '''))
 
         article = {
             "title": "Test Article",
@@ -139,6 +133,52 @@ class TestScreeningService:
         assert result["ai_decision"] == "include"
         assert result["ai_confidence"] == 85
         assert result["ai_study_type"] == "RCT"
+        assert result["has_abstract"] is True
+        assert result["screening_error"] is False
+        # Advisory only: screen_article never sets a final decision.
+        assert "final_decision" not in result or result.get("final_decision") is None
+
+    @pytest.mark.asyncio
+    async def test_screen_article_flags_missing_abstract(self, service):
+        """An article with no abstract is flagged and its reasoning is prefixed."""
+        service.client.messages.create = AsyncMock(return_value=self._mock_response('''
+        {"decision": "maybe", "confidence": 20, "reasoning": "insufficient info",
+         "exclusion_reason": null, "study_type": "unclear", "relevant_criteria": [], "red_flags": []}
+        '''))
+        article = {"title": "No abstract here", "abstract": None, "authors": [], "year": 2023, "journal": "J"}
+        result = await service.screen_article(article, "q", ["inc"], ["exc"])
+        assert result["has_abstract"] is False
+        assert result["ai_reasoning"].startswith("(no abstract)")
+
+    @pytest.mark.asyncio
+    async def test_screen_article_retries_then_flags_error(self, service):
+        """After all retries fail, the article is flagged for human review, not dropped."""
+        service.max_retries = 2
+        service.client.messages.create = AsyncMock(side_effect=RuntimeError("API down"))
+        with patch('app.services.screening_service.asyncio.sleep', new=AsyncMock()):
+            result = await service.screen_article(
+                {"title": "T", "abstract": "A", "authors": [], "year": 2023, "journal": "J"},
+                "q", ["inc"], ["exc"],
+            )
+        assert result["screening_error"] is True
+        assert result["ai_decision"] == "maybe"
+        assert service.client.messages.create.await_count == 2
+
+    @pytest.mark.asyncio
+    async def test_screen_batch_is_advisory_only(self, service):
+        """screen_batch leaves final_decision None for every article (human has final say)."""
+        service.client.messages.create = AsyncMock(return_value=self._mock_response('''
+        {"decision": "exclude", "confidence": 95, "reasoning": "wrong design",
+         "exclusion_reason": "design", "study_type": "review", "relevant_criteria": [], "red_flags": []}
+        '''))
+        articles = [
+            {"id": i, "title": f"A{i}", "abstract": "x", "authors": [], "year": 2023, "journal": "J"}
+            for i in range(5)
+        ]
+        results = await service.screen_batch(articles, "q", ["inc"], ["exc"], pre_rank=False)
+        assert len(results) == 5
+        assert all(r["final_decision"] is None for r in results)
+        assert all(r["ai_exclusion_reason"] == "design" for r in results)
 
     def test_get_screening_summary(self, service):
         """Test screening summary calculation."""

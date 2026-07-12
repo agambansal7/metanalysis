@@ -9,6 +9,7 @@ from datetime import datetime
 from typing import Any, Dict, List, Optional
 
 from anthropic import Anthropic
+from app.utils.claude_response import get_response_text
 
 from app.config import get_settings
 
@@ -88,7 +89,7 @@ Return as JSON:
                 messages=[{"role": "user", "content": prompt}]
             )
 
-            result_text = response.content[0].text
+            result_text = get_response_text(response)
 
             if "```json" in result_text:
                 result_text = result_text.split("```json")[1].split("```")[0]
@@ -296,7 +297,7 @@ Return as JSON array with same structure plus these fields."""
                 messages=[{"role": "user", "content": prompt}]
             )
 
-            result_text = response.content[0].text
+            result_text = get_response_text(response)
 
             if "```json" in result_text:
                 result_text = result_text.split("```json")[1].split("```")[0]
@@ -409,7 +410,7 @@ Return the complete Introduction section (approximately 500-700 words)."""
             messages=[{"role": "user", "content": prompt}]
         )
 
-        return response.content[0].text
+        return get_response_text(response)
 
     async def _generate_methods(
         self,
@@ -452,7 +453,7 @@ Approximately 1000-1500 words."""
             messages=[{"role": "user", "content": prompt}]
         )
 
-        return response.content[0].text
+        return get_response_text(response)
 
     async def _generate_results(
         self,
@@ -489,7 +490,7 @@ Approximately 1000-1500 words."""
             messages=[{"role": "user", "content": prompt}]
         )
 
-        return response.content[0].text
+        return get_response_text(response)
 
     async def _generate_discussion(
         self,
@@ -524,7 +525,7 @@ Approximately 1500-2000 words."""
             messages=[{"role": "user", "content": prompt}]
         )
 
-        return response.content[0].text
+        return get_response_text(response)
 
     def _compile_full_text(self, manuscript: Dict[str, Any]) -> str:
         """Compile all sections into full manuscript text."""

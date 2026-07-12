@@ -8,6 +8,7 @@ import logging
 from typing import Any, Dict, List, Optional
 
 from anthropic import Anthropic
+from app.utils.claude_response import get_response_text
 
 from app.config import get_settings
 
@@ -320,7 +321,7 @@ Follow standard GRADE table formatting conventions."""
                 messages=[{"role": "user", "content": prompt}]
             )
 
-            return response.content[0].text
+            return get_response_text(response)
 
         except Exception as e:
             logger.error(f"Error generating GRADE table: {e}")

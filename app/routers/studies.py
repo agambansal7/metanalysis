@@ -3,13 +3,16 @@ Study management API endpoints.
 """
 
 import logging
+from datetime import datetime
 from typing import List, Optional
 
 from fastapi import APIRouter, Depends, File, HTTPException, UploadFile
+from fastapi.responses import FileResponse
 from sqlalchemy.orm import Session
 
 from app.models.database import Article, Outcome, Project, Screening, Study, get_db
 from app.models.schemas import (
+    ConfirmInclusionRequest,
     OutcomeCreate,
     OutcomeResponse,
     OutcomeUpdate,
@@ -22,13 +25,191 @@ from app.models.schemas import (
 from app.services.data_extractor import DataExtractor
 from app.services.pdf_processor import PDFProcessor
 from app.services.vision_pdf_extractor import VisionPDFExtractor
+from app.dependencies import project_access, article_access, study_access, outcome_access
 
 logger = logging.getLogger(__name__)
 
 router = APIRouter()
 
 
-@router.post("/{project_id}/upload-pdf")
+@router.get("/study/{study_id}/pdf", dependencies=[Depends(study_access)])
+async def get_study_pdf(study_id: int, db: Session = Depends(get_db)):
+    """Serve the study's uploaded PDF (for the extraction viewer)."""
+    study = db.query(Study).filter(Study.id == study_id).first()
+    path = study.pdf_path if study else None
+    if not path:
+        # fall back to the article's uploaded full-text PDF
+        if study and study.article_id:
+            article = db.query(Article).filter(Article.id == study.article_id).first()
+            path = article.fulltext_path if article else None
+    if not path:
+        raise HTTPException(status_code=404, detail="No PDF for this study")
+    import os
+    if not os.path.exists(path):
+        raise HTTPException(status_code=404, detail="PDF file missing on disk")
+    return FileResponse(path, media_type="application/pdf")
+
+
+@router.get("/study/{study_id}/extraction-view", dependencies=[Depends(study_access)])
+async def get_extraction_view(study_id: int, db: Session = Depends(get_db)):
+    """Study + extracted outcomes with provenance, for the extraction viewer UI."""
+    study = db.query(Study).filter(Study.id == study_id).first()
+    if not study:
+        raise HTTPException(status_code=404, detail="Study not found")
+    outcomes = db.query(Outcome).filter(Outcome.study_id == study_id).all()
+    return {
+        "study": {
+            "id": study.id, "first_author": study.first_author, "year": study.year,
+            "journal": study.journal, "study_design": study.study_design,
+            "total_n": study.total_n, "intervention_n": study.intervention_n,
+            "control_n": study.control_n, "intervention_name": study.intervention_name,
+            "comparator_details": study.comparator_details,
+            "has_pdf": bool(study.pdf_path),
+            "extraction_verified": study.extraction_verified,
+        },
+        "outcomes": [
+            {
+                "id": o.id, "name": o.name, "name_standardized": o.name_standardized,
+                "timepoint": o.timepoint, "result_type": o.result_type,
+                "intervention_events": o.intervention_events, "intervention_total": o.intervention_total,
+                "control_events": o.control_events, "control_total": o.control_total,
+                "intervention_mean": o.intervention_mean, "intervention_sd": o.intervention_sd,
+                "control_mean": o.control_mean, "control_sd": o.control_sd,
+                "odds_ratio": o.odds_ratio, "risk_ratio": o.risk_ratio, "hazard_ratio": o.hazard_ratio,
+                "p_value": o.p_value, "events_derived": o.events_derived,
+                "needs_verification": o.needs_verification, "discrepancy_note": o.discrepancy_note,
+                "source_type": o.source_type, "source_location": o.source_location,
+                "source_quote": o.source_quote,
+            }
+            for o in outcomes
+        ],
+    }
+
+
+# ==================== Final inclusion confirmation (gate to extraction) ====================
+
+
+@router.get("/{project_id}/inclusion-candidates", dependencies=[Depends(project_access)])
+async def get_inclusion_candidates(project_id: int, db: Session = Depends(get_db)):
+    """
+    Articles eligible for FINAL inclusion, for the human to confirm before extraction.
+
+    A candidate is any article that survived title/abstract screening (final_decision =
+    include) or full-text screening (ft_final_decision = include), or was manually added.
+    Shows each one's title/abstract decision, full-text decision, whether a PDF is present,
+    and whether it is already confirmed — so the reviewer can lock the final set.
+    """
+    project = db.query(Project).filter(Project.id == project_id).first()
+    if not project:
+        raise HTTPException(status_code=404, detail="Project not found")
+
+    rows = db.query(Article, Screening).join(Screening, Screening.article_id == Article.id).filter(
+        Article.project_id == project_id,
+        (Screening.final_decision == "include")
+        | (Screening.ft_final_decision == "include")
+        | (Article.manually_added == True),  # noqa: E712
+    ).all()
+
+    candidates = []
+    for a, s in rows:
+        candidates.append({
+            "article_id": a.id,
+            "pmid": a.pmid,
+            "title": a.title,
+            "year": a.year,
+            "journal": a.journal,
+            "manually_added": bool(a.manually_added),
+            "ta_decision": s.final_decision,
+            "ft_decision": s.ft_final_decision or s.ft_decision,
+            "has_fulltext": bool(a.full_text),
+            "confirmed_for_analysis": bool(s.confirmed_for_analysis),
+        })
+    confirmed = sum(1 for c in candidates if c["confirmed_for_analysis"])
+    return {
+        "project_id": project_id,
+        "candidate_count": len(candidates),
+        "confirmed_count": confirmed,
+        "candidates": candidates,
+    }
+
+
+@router.post("/{project_id}/confirm-inclusion", dependencies=[Depends(project_access)])
+async def confirm_inclusion(
+    project_id: int,
+    request: ConfirmInclusionRequest,
+    db: Session = Depends(get_db),
+):
+    """
+    Confirm the FINAL analysis set. This is the explicit human gate between screening and
+    extraction: only confirmed articles get a Study record and can be extracted. Re-callable
+    to adjust the set (articles not in the list are un-confirmed and their empty Study removed).
+    """
+    project = db.query(Project).filter(Project.id == project_id).first()
+    if not project:
+        raise HTTPException(status_code=404, detail="Project not found")
+
+    requested = set(request.article_ids)
+    articles = db.query(Article).filter(
+        Article.project_id == project_id, Article.id.in_(requested)
+    ).all()
+    found_ids = {a.id for a in articles}
+    missing = requested - found_ids
+    if missing:
+        raise HTTPException(status_code=400, detail=f"Article ids not in project: {sorted(missing)}")
+
+    now = datetime.utcnow()
+    confirmed, created = 0, 0
+    # Confirm the requested set; create a Study for each if not present.
+    for a in articles:
+        screening = db.query(Screening).filter(Screening.article_id == a.id).first()
+        if not screening:
+            screening = Screening(article_id=a.id, ai_decision="include", final_decision="include")
+            db.add(screening)
+        screening.confirmed_for_analysis = True
+        screening.confirmed_at = now
+        confirmed += 1
+        study = db.query(Study).filter(
+            Study.project_id == project_id, Study.article_id == a.id
+        ).first()
+        if not study:
+            db.add(Study(
+                project_id=project_id, article_id=a.id,
+                first_author=a.authors[0] if a.authors else None,
+                year=a.year, journal=a.journal,
+                pdf_text=a.full_text,  # carry over any uploaded full text for extraction
+            ))
+            created += 1
+
+    # Un-confirm anything previously confirmed but not in the new set (and drop its empty study).
+    prev = db.query(Screening).join(Article).filter(
+        Article.project_id == project_id,
+        Screening.confirmed_for_analysis == True,  # noqa: E712
+        ~Screening.article_id.in_(requested),
+    ).all()
+    removed = 0
+    for s in prev:
+        s.confirmed_for_analysis = False
+        s.confirmed_at = None
+        study = db.query(Study).filter(
+            Study.project_id == project_id, Study.article_id == s.article_id
+        ).first()
+        # Only remove studies that have not been extracted (no outcomes yet).
+        if study and not study.outcomes:
+            db.delete(study)
+            removed += 1
+
+    project.status = "extraction"
+    db.commit()
+    return {
+        "project_id": project_id,
+        "confirmed": confirmed,
+        "studies_created": created,
+        "unconfirmed_removed": removed,
+        "status": project.status,
+    }
+
+
+@router.post("/{project_id}/upload-pdf", dependencies=[Depends(project_access)])
 async def upload_pdf(
     project_id: int,
     article_id: Optional[int] = None,
@@ -73,7 +254,7 @@ async def upload_pdf(
     }
 
 
-@router.post("/{study_id}/extract")
+@router.post("/{study_id}/extract", dependencies=[Depends(study_access)])
 async def extract_study_data(
     study_id: int,
     use_ocr: bool = False,
@@ -90,12 +271,33 @@ async def extract_study_data(
     if not study:
         raise HTTPException(status_code=404, detail="Study not found")
 
-    if not study.pdf_path:
-        raise HTTPException(status_code=400, detail="No PDF associated with this study")
+    # Extraction gate: the article must be human-confirmed for the analysis first.
+    screening = db.query(Screening).filter(Screening.article_id == study.article_id).first()
+    if not (screening and screening.confirmed_for_analysis):
+        raise HTTPException(
+            status_code=400,
+            detail="Article not confirmed for analysis. Confirm inclusion via "
+                   "POST /studies/{project_id}/confirm-inclusion before extracting.",
+        )
 
-    # Extract text and data
+    # Extract from the PDF if present; otherwise from already-stored full text
+    # (e.g. the PDF uploaded at the full-text screening stage). Dual-extraction
+    # reconciliation flags outcomes whose numbers disagree between two passes.
+    from app.config import get_settings as _gs
+    dual = getattr(_gs(), "dual_extraction", True)
     extractor = DataExtractor()
-    extracted = await extractor.extract_from_pdf(study.pdf_path, use_ocr)
+    text = None
+    if study.pdf_path:
+        study.pdf_text = PDFProcessor().extract_text(study.pdf_path)
+        text = study.pdf_text
+    elif study.pdf_text:
+        text = study.pdf_text
+    else:
+        raise HTTPException(
+            status_code=400,
+            detail="No PDF or full text for this study. Upload a full-text PDF first.",
+        )
+    extracted = (await extractor.extract_reconciled(text)) if dual else (await extractor.extract_from_text(text))
 
     # Map to study fields
     study_data = extractor.map_extraction_to_study(extracted)
@@ -105,11 +307,9 @@ async def extract_study_data(
         if value is not None:
             setattr(study, key, value)
 
-    # Store extracted text
-    pdf_processor = PDFProcessor()
-    study.pdf_text = pdf_processor.extract_text(study.pdf_path)
+    # Re-extraction replaces prior outcomes (idempotent), so re-running doesn't duplicate.
+    db.query(Outcome).filter(Outcome.study_id == study_id).delete()
 
-    # Create outcomes
     outcomes_data = extractor.map_outcomes_to_model(
         extracted.get('outcomes', []),
         study_id,
@@ -122,15 +322,45 @@ async def extract_study_data(
     db.commit()
     db.refresh(study)
 
+    try:
+        from app.utils.usage import record
+        record(db, study.project_id, "extraction", extractor.model, extractor.usage)
+    except Exception as e:
+        logger.warning(f"usage recording failed: {e}")
+
+    flagged = sum(1 for o in outcomes_data if o.get("needs_verification"))
     return {
         "study_id": study.id,
         "extraction_complete": True,
         "outcomes_extracted": len(outcomes_data),
+        "outcomes_need_verification": flagged,
+        "dual_extraction": dual,
         "extraction_notes": extracted.get('extraction_notes'),
     }
 
 
-@router.get("/{project_id}", response_model=List[StudyResponse])
+@router.get("/{project_id}/verification-queue", dependencies=[Depends(project_access)])
+async def get_verification_queue(project_id: int, db: Session = Depends(get_db)):
+    """Extracted outcomes flagged by dual-extraction disagreement, for human verification."""
+    rows = db.query(Outcome, Study).join(Study, Outcome.study_id == Study.id).filter(
+        Study.project_id == project_id, Outcome.needs_verification == True  # noqa: E712
+    ).all()
+    return {
+        "project_id": project_id,
+        "count": len(rows),
+        "items": [{
+            "outcome_id": o.id, "study_id": s.id, "study": f"{s.first_author or '?'} {s.year or ''}".strip(),
+            "outcome": o.name_standardized or o.name, "timepoint": o.timepoint,
+            "intervention": f"{o.intervention_events}/{o.intervention_total}" if o.result_type == "binary"
+                            else f"{o.intervention_mean}±{o.intervention_sd}",
+            "control": f"{o.control_events}/{o.control_total}" if o.result_type == "binary"
+                       else f"{o.control_mean}±{o.control_sd}",
+            "discrepancy_note": o.discrepancy_note, "source_location": o.source_location,
+        } for o, s in rows],
+    }
+
+
+@router.get("/{project_id}", response_model=List[StudyResponse], dependencies=[Depends(project_access)])
 async def list_studies(
     project_id: int,
     skip: int = 0,
@@ -145,7 +375,7 @@ async def list_studies(
     return studies
 
 
-@router.get("/study/{study_id}", response_model=StudyResponse)
+@router.get("/study/{study_id}", response_model=StudyResponse, dependencies=[Depends(study_access)])
 async def get_study(
     study_id: int,
     db: Session = Depends(get_db),
@@ -158,7 +388,7 @@ async def get_study(
     return study
 
 
-@router.put("/study/{study_id}", response_model=StudyResponse)
+@router.put("/study/{study_id}", response_model=StudyResponse, dependencies=[Depends(study_access)])
 async def update_study(
     study_id: int,
     update: StudyUpdate,
@@ -179,7 +409,7 @@ async def update_study(
     return study
 
 
-@router.delete("/study/{study_id}")
+@router.delete("/study/{study_id}", dependencies=[Depends(study_access)])
 async def delete_study(
     study_id: int,
     db: Session = Depends(get_db),
@@ -195,7 +425,7 @@ async def delete_study(
     return {"message": "Study deleted"}
 
 
-@router.post("/study/{study_id}/verify")
+@router.post("/study/{study_id}/verify", dependencies=[Depends(study_access)])
 async def verify_study(
     study_id: int,
     db: Session = Depends(get_db),
@@ -213,7 +443,7 @@ async def verify_study(
 
 # Outcome endpoints
 
-@router.post("/study/{study_id}/outcomes", response_model=OutcomeResponse)
+@router.post("/study/{study_id}/outcomes", response_model=OutcomeResponse, dependencies=[Depends(study_access)])
 async def add_outcome(
     study_id: int,
     outcome: OutcomeCreate,
@@ -235,7 +465,7 @@ async def add_outcome(
     return db_outcome
 
 
-@router.get("/study/{study_id}/outcomes", response_model=List[OutcomeResponse])
+@router.get("/study/{study_id}/outcomes", response_model=List[OutcomeResponse], dependencies=[Depends(study_access)])
 async def get_study_outcomes(
     study_id: int,
     db: Session = Depends(get_db),
@@ -245,7 +475,7 @@ async def get_study_outcomes(
     return outcomes
 
 
-@router.put("/outcome/{outcome_id}", response_model=OutcomeResponse)
+@router.put("/outcome/{outcome_id}", response_model=OutcomeResponse, dependencies=[Depends(outcome_access)])
 async def update_outcome(
     outcome_id: int,
     update: OutcomeUpdate,
@@ -266,7 +496,7 @@ async def update_outcome(
     return outcome
 
 
-@router.delete("/outcome/{outcome_id}")
+@router.delete("/outcome/{outcome_id}", dependencies=[Depends(outcome_access)])
 async def delete_outcome(
     outcome_id: int,
     db: Session = Depends(get_db),
@@ -282,7 +512,7 @@ async def delete_outcome(
     return {"message": "Outcome deleted"}
 
 
-@router.post("/{project_id}/create-from-included")
+@router.post("/{project_id}/create-from-included", dependencies=[Depends(project_access)])
 async def create_studies_from_included_articles(
     project_id: int,
     db: Session = Depends(get_db),
@@ -334,7 +564,7 @@ async def create_studies_from_included_articles(
     }
 
 
-@router.get("/{project_id}/outcome-summary")
+@router.get("/{project_id}/outcome-summary", dependencies=[Depends(project_access)])
 async def get_outcome_summary(
     project_id: int,
     db: Session = Depends(get_db),
@@ -365,7 +595,7 @@ async def get_outcome_summary(
 # ============== Vision-Based Extraction Endpoints ==============
 
 
-@router.post("/{study_id}/extract-vision", response_model=VisionExtractionResponse)
+@router.post("/{study_id}/extract-vision", response_model=VisionExtractionResponse, dependencies=[Depends(study_access)])
 async def extract_with_vision(
     study_id: int,
     request: VisionExtractionRequest,
@@ -528,7 +758,7 @@ async def extract_with_vision(
         )
 
 
-@router.get("/{study_id}/extraction-verification")
+@router.get("/{study_id}/extraction-verification", dependencies=[Depends(study_access)])
 async def get_extraction_verification(
     study_id: int,
     db: Session = Depends(get_db),
@@ -601,7 +831,7 @@ async def get_extraction_verification(
     }
 
 
-@router.post("/{study_id}/human-verify")
+@router.post("/{study_id}/human-verify", dependencies=[Depends(study_access)])
 async def submit_human_verification(
     study_id: int,
     corrections: StudyUpdate,

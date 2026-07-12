@@ -1,5 +1,5 @@
 """
-FastAPI application entry point for AI Systematic Review System.
+FastAPI application entry point for MetaAnalysisLabs.
 """
 
 import logging
@@ -12,7 +12,7 @@ from fastapi.staticfiles import StaticFiles
 
 from app.config import get_settings
 from app.models.database import create_tables, get_engine
-from app.routers import analysis, projects, reports, screening, search, studies
+from app.routers import analysis, auth, projects, reports, screening, search, studies
 
 # Configure logging
 settings = get_settings()
@@ -27,7 +27,7 @@ logger = logging.getLogger(__name__)
 async def lifespan(app: FastAPI):
     """Application lifespan handler for startup/shutdown."""
     # Startup
-    logger.info("Starting AI Systematic Review System...")
+    logger.info("Starting MetaAnalysisLabs...")
 
     # Create data directories
     settings.upload_dir.mkdir(parents=True, exist_ok=True)
@@ -41,12 +41,12 @@ async def lifespan(app: FastAPI):
     yield
 
     # Shutdown
-    logger.info("Shutting down AI Systematic Review System...")
+    logger.info("Shutting down MetaAnalysisLabs...")
 
 
 # Create FastAPI app
 app = FastAPI(
-    title="AI Systematic Review & Meta-Analysis System",
+    title="MetaAnalysisLabs",
     description="""
     A fully automated end-to-end systematic review platform that:
     - Generates search strategies from research questions using Claude AI
@@ -70,6 +70,7 @@ app.add_middleware(
 )
 
 # Include routers
+app.include_router(auth.router, prefix="/api/auth", tags=["Auth"])
 app.include_router(projects.router, prefix="/api/projects", tags=["Projects"])
 app.include_router(search.router, prefix="/api/search", tags=["Search"])
 app.include_router(screening.router, prefix="/api/screening", tags=["Screening"])
@@ -85,13 +86,9 @@ if frontend_path.exists():
 
 @app.get("/")
 async def root():
-    """Root endpoint - serves info about the API."""
-    return {
-        "name": "AI Systematic Review & Meta-Analysis System",
-        "version": "1.0.0",
-        "docs": "/docs",
-        "frontend": "/static/index.html",
-    }
+    """Root endpoint - redirects to the MetaAnalysisLabs web app."""
+    from fastapi.responses import RedirectResponse
+    return RedirectResponse(url="/static/index.html")
 
 
 @app.get("/health")

@@ -244,47 +244,58 @@ def calculate_pooled_effect(
     effects: np.ndarray,
     ses: np.ndarray,
     model: str = "random",
+    tau_method: str = "REML",
+    hksj: bool = True,
 ) -> Dict[str, Any]:
     """
-    Calculate pooled effect using fixed or random effects model.
+    Calculate a pooled effect (inverse-variance) with modern defaults.
 
     Args:
-        effects: Array of effect sizes
-        ses: Array of standard errors
+        effects: effect sizes (log scale for ratio measures)
+        ses: standard errors
         model: 'fixed' or 'random'
+        tau_method: between-study variance estimator for random effects:
+            'REML' (default, recommended), 'PM' (Paule-Mandel), or 'DL'.
+        hksj: apply the Hartung-Knapp-Sidik-Jonkman adjustment to the random-effects
+            confidence interval (recommended default; uses a t-distribution). Falls back
+            to the Wald/normal interval for fixed effects or k<2.
 
     Returns:
-        Dict with pooled effect, SE, CI, p-value, weights
+        Dict with pooled effect, SE, CI, p-value, weights, tau², and the methods used.
     """
     effects = np.asarray(effects, dtype=float)
     ses = np.asarray(ses, dtype=float)
-
-    # Inverse variance weights
+    k = len(effects)
     variances = ses ** 2
-    weights_fixed = 1 / variances
 
     if model == "fixed":
-        weights = weights_fixed
+        tau_sq = 0.0
+        weights = 1 / variances
     else:
-        # Random effects: estimate tau² using DerSimonian-Laird
-        tau_sq = _estimate_tau_squared(effects, ses)
+        tau_sq = _estimate_tau_squared(effects, ses, method=tau_method)
         weights = 1 / (variances + tau_sq)
 
-    # Pooled effect
     pooled = np.sum(weights * effects) / np.sum(weights)
 
-    # Standard error of pooled effect
-    se_pooled = np.sqrt(1 / np.sum(weights))
+    use_hksj = hksj and model == "random" and k >= 2
+    if use_hksj:
+        # Hartung-Knapp-Sidik-Jonkman: q-weighted variance with a t reference.
+        # Modified Knapp-Hartung: floor the variance factor at 1 so under-dispersed
+        # data cannot produce an anti-conservatively NARROW interval (metafor's default
+        # safeguard). When there is real heterogeneity this widens the interval.
+        q_hksj = max(1.0, float(np.sum(weights * (effects - pooled) ** 2) / (k - 1)))
+        se_pooled = np.sqrt(q_hksj / np.sum(weights))
+        crit = stats.t.ppf(0.975, k - 1)
+        p_value = 2 * (1 - stats.t.cdf(abs(pooled / se_pooled), k - 1))
+        z = pooled / se_pooled
+    else:
+        se_pooled = np.sqrt(1 / np.sum(weights))
+        crit = 1.96
+        z = pooled / se_pooled
+        p_value = 2 * (1 - stats.norm.cdf(abs(z)))
 
-    # Confidence interval
-    ci_lower = pooled - 1.96 * se_pooled
-    ci_upper = pooled + 1.96 * se_pooled
-
-    # Z-test and p-value
-    z = pooled / se_pooled
-    p_value = 2 * (1 - stats.norm.cdf(abs(z)))
-
-    # Normalize weights to percentages
+    ci_lower = pooled - crit * se_pooled
+    ci_upper = pooled + crit * se_pooled
     weights_pct = (weights / np.sum(weights)) * 100
 
     return {
@@ -295,29 +306,121 @@ def calculate_pooled_effect(
         'z': float(z),
         'p_value': float(p_value),
         'weights': weights_pct.tolist(),
+        'tau_squared': float(tau_sq),
+        'method': f"{'fixed' if model=='fixed' else tau_method + ' random'}"
+                  f"{' + Hartung-Knapp' if use_hksj else ''}",
     }
 
 
-def _estimate_tau_squared(effects: np.ndarray, ses: np.ndarray) -> float:
-    """Estimate between-study variance (tau²) using DerSimonian-Laird method."""
+def mantel_haenszel_or(a, b, c, d) -> Dict[str, Any]:
+    """Mantel-Haenszel pooled odds ratio from 2x2 counts (best for sparse/rare events).
+
+    a=intervention events, b=intervention non-events, c=control events, d=control non-events.
+    Returns log-OR, SE (Robins-Breslow-Greenland), and CI on the ratio scale.
+    """
+    a, b, c, d = (np.asarray(x, float) for x in (a, b, c, d))
+    n = a + b + c + d
+    R = np.sum(a * d / n)
+    S = np.sum(b * c / n)
+    if S == 0:
+        return {"error": "no discordant data for Mantel-Haenszel"}
+    or_mh = R / S
+    # Robins-Breslow-Greenland variance of ln(OR_MH)
+    P = (a + d) / n
+    Q = (b + c) / n
+    var = (np.sum(P * a * d / n) / (2 * R ** 2)
+           + np.sum((P * b * c + Q * a * d) / n) / (2 * R * S)
+           + np.sum(Q * b * c / n) / (2 * S ** 2))
+    se = float(np.sqrt(var))
+    log_or = float(np.log(or_mh))
+    z = log_or / se if se else 0.0
+    return {"effect": log_or, "se": se,
+            "ci_lower": log_or - 1.96 * se, "ci_upper": log_or + 1.96 * se,
+            "z": float(z), "p_value": float(2 * (1 - stats.norm.cdf(abs(z)))),
+            "method": "Mantel-Haenszel"}
+
+
+def peto_or(a, n1, c, n2) -> Dict[str, Any]:
+    """Peto one-step odds ratio (preferred for very rare events, no zero-cell correction).
+
+    a=intervention events, n1=intervention total, c=control events, n2=control total.
+    """
+    a, n1, c, n2 = (np.asarray(x, float) for x in (a, n1, c, n2))
+    N = n1 + n2
+    E = (a + c) * n1 / N                       # expected intervention events
+    V = (a + c) * (N - a - c) * n1 * n2 / (N ** 2 * (N - 1))
+    O_minus_E = np.sum(a - E)
+    Vsum = np.sum(V)
+    if Vsum == 0:
+        return {"error": "no variance for Peto"}
+    log_or = float(O_minus_E / Vsum)
+    se = float(np.sqrt(1 / Vsum))
+    z = log_or / se if se else 0.0
+    return {"effect": log_or, "se": se,
+            "ci_lower": log_or - 1.96 * se, "ci_upper": log_or + 1.96 * se,
+            "z": float(z), "p_value": float(2 * (1 - stats.norm.cdf(abs(z)))),
+            "method": "Peto"}
+
+
+def _tau_squared_dl(effects: np.ndarray, ses: np.ndarray) -> float:
+    """DerSimonian-Laird tau²."""
     variances = ses ** 2
     weights = 1 / variances
-
-    # Q statistic
     weighted_mean = np.sum(weights * effects) / np.sum(weights)
     q = np.sum(weights * (effects - weighted_mean) ** 2)
-
-    # Degrees of freedom
-    k = len(effects)
-    df = k - 1
-
-    # C factor
+    df = len(effects) - 1
     c = np.sum(weights) - (np.sum(weights ** 2) / np.sum(weights))
+    return float(max(0, (q - df) / c)) if c > 0 else 0.0
 
-    # Tau squared
-    tau_sq = max(0, (q - df) / c)
 
-    return float(tau_sq)
+def _tau_squared_pm(effects: np.ndarray, ses: np.ndarray) -> float:
+    """Paule-Mandel (empirical Bayes) tau² by iterating the generalized Q estimating eq."""
+    variances = ses ** 2
+    k = len(effects)
+    tau2 = _tau_squared_dl(effects, ses)
+    for _ in range(100):
+        w = 1 / (variances + tau2)
+        mu = np.sum(w * effects) / np.sum(w)
+        f = np.sum(w * (effects - mu) ** 2) - (k - 1)
+        if abs(f) < 1e-7:
+            break
+        deriv = -np.sum(w ** 2 * (effects - mu) ** 2)
+        if deriv == 0:
+            break
+        tau2 = max(0.0, tau2 - f / deriv)
+    return float(tau2)
+
+
+def _tau_squared_reml(effects: np.ndarray, ses: np.ndarray) -> float:
+    """Restricted maximum-likelihood tau² (recommended default) via fixed-point iteration."""
+    variances = ses ** 2
+    tau2 = max(_tau_squared_dl(effects, ses), 0.0)
+    for _ in range(200):
+        w = 1 / (variances + tau2)
+        sw = np.sum(w)
+        mu = np.sum(w * effects) / sw
+        num = np.sum(w ** 2 * ((effects - mu) ** 2 - variances)) + np.sum(w ** 2) / sw
+        den = np.sum(w ** 2)
+        new = max(0.0, num / den)
+        if abs(new - tau2) < 1e-9:
+            tau2 = new
+            break
+        tau2 = new
+    return float(tau2)
+
+
+def _estimate_tau_squared(effects: np.ndarray, ses: np.ndarray, method: str = "REML") -> float:
+    """Estimate between-study variance tau². method in {REML, PM, DL}."""
+    effects = np.asarray(effects, dtype=float)
+    ses = np.asarray(ses, dtype=float)
+    if len(effects) < 2:
+        return 0.0
+    m = (method or "REML").upper()
+    if m == "DL":
+        return _tau_squared_dl(effects, ses)
+    if m == "PM":
+        return _tau_squared_pm(effects, ses)
+    return _tau_squared_reml(effects, ses)
 
 
 def calculate_heterogeneity(

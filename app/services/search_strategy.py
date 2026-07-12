@@ -8,6 +8,7 @@ import logging
 from typing import Any, Dict
 
 from anthropic import Anthropic
+from app.utils.claude_response import get_response_text
 
 from app.config import SEARCH_STRATEGY_PROMPT, get_settings
 
@@ -54,7 +55,7 @@ class SearchStrategyGenerator:
             )
 
             # Extract text content
-            content = response.content[0].text
+            content = get_response_text(response)
 
             # Parse JSON from response
             # Handle potential markdown code blocks
@@ -122,7 +123,7 @@ Provide ONLY the refined query, no explanations. Ensure proper Boolean syntax.
                 ],
             )
 
-            refined_query = response.content[0].text.strip()
+            refined_query = get_response_text(response).strip()
 
             # Clean up any markdown formatting
             if refined_query.startswith("```"):
@@ -186,7 +187,7 @@ Provide comprehensive but specific criteria. Return as JSON:
                 ],
             )
 
-            content = response.content[0].text
+            content = get_response_text(response)
 
             # Parse JSON
             if "```json" in content:

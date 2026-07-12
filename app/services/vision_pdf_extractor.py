@@ -11,6 +11,7 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
 from anthropic import Anthropic
+from app.utils.claude_response import get_response_text
 
 from app.config import get_settings
 
@@ -184,7 +185,7 @@ Return as JSON with this structure:
                 ],
             )
 
-            result_text = response.content[0].text
+            result_text = get_response_text(response)
             return self._parse_json_response(result_text)
 
         except Exception as e:
@@ -278,7 +279,7 @@ Return as JSON:
                 ],
             )
 
-            result_text = response.content[0].text
+            result_text = get_response_text(response)
             return self._parse_json_response(result_text)
 
         except Exception as e:
@@ -363,7 +364,7 @@ Return as JSON:
                 ],
             )
 
-            result_text = response.content[0].text
+            result_text = get_response_text(response)
             return self._parse_json_response(result_text)
 
         except Exception as e:
@@ -428,7 +429,7 @@ If no tables on this page, return: {"tables": [], "has_tables": false}"""
                     ],
                 )
 
-                result = self._parse_json_response(response.content[0].text)
+                result = self._parse_json_response(get_response_text(response))
                 if result.get("has_tables"):
                     for table in result.get("tables", []):
                         table["page"] = i + 1

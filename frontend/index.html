@@ -1,345 +1,812 @@
 <!DOCTYPE html>
 <html lang="en">
 <head>
-    <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>AI Systematic Review System</title>
-    <link href="https://cdn.jsdelivr.net/npm/tailwindcss@2.2.19/dist/tailwind.min.css" rel="stylesheet">
-    <link rel="stylesheet" href="css/styles.css">
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>MetaAnalysisLabs</title>
+<style>
+  :root{
+    --bg:#0b0d12; --surface:#13161f; --surface-2:#181c27; --elevate:#1c212e;
+    --border:#252b3a; --border-2:#2f3648;
+    --text:#eef0f6; --muted:#9099ad; --faint:#5f6678;
+    --gold:#e0b64d; --gold-2:#c99a35; --gold-lite:#f2d688; --gold-dim:rgba(224,182,77,.14);
+    --gold-glow:rgba(224,182,77,.32);
+    --green:#35d29a; --green-bg:rgba(53,210,154,.14);
+    --amber:#f4c150; --amber-bg:rgba(244,193,80,.14);
+    --red:#f4707d; --red-bg:rgba(244,112,125,.14);
+    --blue:#63a8ff; --blue-bg:rgba(99,168,255,.14);
+    --shadow:0 1px 2px rgba(0,0,0,.4),0 8px 30px rgba(0,0,0,.35);
+    --shadow-lg:0 20px 60px rgba(0,0,0,.55);
+    --radius:14px;
+  }
+  *{box-sizing:border-box;margin:0;padding:0}
+  svg.ico{width:18px;height:18px;flex-shrink:0}
+  body{font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Inter,Roboto,sans-serif;
+       background:var(--bg);color:var(--text);font-size:14px;line-height:1.55;-webkit-font-smoothing:antialiased}
+  a{color:var(--gold)}
+  ::-webkit-scrollbar{width:10px;height:10px}
+  ::-webkit-scrollbar-thumb{background:#2a3040;border-radius:6px;border:2px solid var(--bg)}
+  .eyebrow{font-size:10.5px;text-transform:uppercase;letter-spacing:.18em;color:var(--gold);font-weight:700}
+
+  .app{display:flex;min-height:100vh}
+  .sidebar{width:250px;background:linear-gradient(180deg,#101319,#0c0e14);border-right:1px solid var(--border);
+           position:fixed;height:100vh;display:flex;flex-direction:column;z-index:20}
+  .main{margin-left:250px;flex:1;min-width:0}
+  .content{max-width:1080px;margin:0 auto;padding:28px 32px 90px}
+
+  .brand{display:flex;align-items:center;gap:12px;padding:22px 20px 18px}
+  .brand .mark{width:40px;height:40px;border-radius:12px;background:linear-gradient(135deg,var(--gold),var(--gold-2));
+        display:flex;align-items:center;justify-content:center;color:#12140c;flex-shrink:0;box-shadow:0 0 22px var(--gold-glow)}
+  .brand h1{font-size:16px;font-weight:800;letter-spacing:.01em;line-height:1.1;text-transform:uppercase}
+  .brand h1 span{color:var(--gold)}
+  .brand p{font-size:10px;color:var(--faint);font-weight:600;letter-spacing:.12em;text-transform:uppercase;margin-top:2px}
+
+  .proj-select{margin:4px 14px 12px;padding:11px 13px;background:var(--surface);border:1px solid var(--border);
+       border-radius:11px;cursor:pointer;transition:.15s}
+  .proj-select:hover{border-color:var(--border-2)}
+  .proj-select .lbl{font-size:9.5px;text-transform:uppercase;letter-spacing:.14em;color:var(--faint);font-weight:700}
+  .proj-select .val{font-size:13px;font-weight:600;margin-top:3px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;color:var(--text)}
+
+  nav{padding:6px 12px;flex:1;overflow:auto}
+  .nav-item{display:flex;align-items:center;gap:11px;padding:10px 12px;border-radius:10px;color:var(--muted);
+        font-weight:500;cursor:pointer;transition:.14s;margin-bottom:2px;position:relative;width:100%;text-align:left;
+        background:none;border:none;font-size:13.5px;font-family:inherit}
+  .nav-item:hover{background:var(--surface);color:var(--text)}
+  .nav-item.active{background:var(--gold-dim);color:var(--gold-lite);font-weight:600}
+  .nav-item.active::before{content:"";position:absolute;left:0;top:8px;bottom:8px;width:3px;border-radius:3px;background:var(--gold)}
+  .nav-item .step-n{margin-left:auto;font-size:10px;width:19px;height:19px;border-radius:50%;background:var(--border-2);
+        color:var(--muted);display:flex;align-items:center;justify-content:center;font-weight:700}
+  .nav-item.active .step-n{background:var(--gold);color:#12140c}
+  .sidebar-foot{padding:14px 20px;border-top:1px solid var(--border);font-size:10px;color:var(--faint);letter-spacing:.08em;text-transform:uppercase}
+
+  .topbar{height:60px;border-bottom:1px solid var(--border);background:rgba(11,13,18,.7);backdrop-filter:blur(10px);
+      position:sticky;top:0;z-index:10;display:flex;align-items:center;gap:16px;padding:0 32px}
+  .topbar .crumb{font-size:13px;color:var(--muted)}
+  .topbar .crumb b{color:var(--text)}
+  .topbar .spacer{flex:1}
+
+  .page-title{font-size:23px;font-weight:750;letter-spacing:-.01em;margin:6px 0 4px}
+  .page-sub{color:var(--muted);margin-bottom:24px;font-size:13.5px;max-width:720px}
+
+  .card{background:var(--surface);border:1px solid var(--border);border-radius:var(--radius);box-shadow:var(--shadow);margin-bottom:18px;overflow:hidden}
+  .card-h{padding:16px 20px;border-bottom:1px solid var(--border);display:flex;align-items:center;gap:10px}
+  .card-h h3{font-size:15px;font-weight:650}
+  .card-h .desc{font-size:12px;color:var(--muted);font-weight:400}
+  .card-b{padding:20px}
+  .ibadge{width:30px;height:30px;border-radius:9px;border:1px solid var(--border-2);background:var(--gold-dim);
+      display:flex;align-items:center;justify-content:center;color:var(--gold)}
+  .ibadge .ico{width:16px;height:16px}
+
+  .btn{display:inline-flex;align-items:center;gap:7px;padding:9px 16px;border-radius:10px;font-weight:650;font-size:13px;
+      cursor:pointer;border:1px solid transparent;transition:.14s;font-family:inherit;white-space:nowrap}
+  .btn:disabled{opacity:.5;cursor:not-allowed}
+  .btn .ico{width:15px;height:15px}
+  .btn-primary{background:linear-gradient(135deg,var(--gold),var(--gold-2));color:#12140c;box-shadow:0 0 20px var(--gold-glow)}
+  .btn-primary:hover:not(:disabled){background:var(--gold-lite)}
+  .btn-ghost{background:var(--surface-2);color:var(--text);border-color:var(--border-2)}
+  .btn-ghost:hover:not(:disabled){background:var(--elevate);border-color:#3a4256}
+  .btn-sm{padding:6px 11px;font-size:12px}
+  .btn-green{background:var(--green);color:#062018}
+  .btn-red-ghost{background:var(--surface-2);color:var(--red);border-color:rgba(244,112,125,.3)}
+  .btn-red-ghost:hover{background:var(--red-bg)}
+  .icon-btn{background:none;border:none;cursor:pointer;color:var(--faint);padding:6px;border-radius:8px;display:flex;transition:.14s}
+  .icon-btn:hover{background:var(--red-bg);color:var(--red)}
+
+  label.f{display:block;font-size:11px;font-weight:700;color:var(--muted);margin-bottom:6px;text-transform:uppercase;letter-spacing:.06em}
+  input.f,textarea.f,select.f{width:100%;padding:10px 12px;border:1px solid var(--border-2);border-radius:10px;
+      font-size:13.5px;font-family:inherit;background:var(--bg);transition:.14s;color:var(--text)}
+  input.f:focus,textarea.f:focus,select.f:focus{outline:none;border-color:var(--gold);box-shadow:0 0 0 3px var(--gold-dim)}
+  textarea.f{resize:vertical;min-height:76px;line-height:1.5}
+  .field{margin-bottom:16px}
+  .hint{font-size:11.5px;color:var(--faint);margin-top:5px}
+
+  .badge{display:inline-flex;align-items:center;gap:4px;font-size:11px;font-weight:650;padding:3px 9px;border-radius:20px}
+  .b-green{background:var(--green-bg);color:var(--green)}
+  .b-amber{background:var(--amber-bg);color:var(--amber)}
+  .b-red{background:var(--red-bg);color:var(--red)}
+  .b-blue{background:var(--blue-bg);color:var(--blue)}
+  .b-gray{background:var(--surface-2);color:var(--muted)}
+  .b-gold{background:var(--gold-dim);color:var(--gold)}
+
+  .tiles{display:grid;grid-template-columns:repeat(auto-fit,minmax(140px,1fr));gap:12px}
+  .tile{background:var(--surface);border:1px solid var(--border);border-radius:12px;padding:16px}
+  .tile .n{font-size:27px;font-weight:800;letter-spacing:-.02em}
+  .tile .l{font-size:10.5px;color:var(--faint);font-weight:600;margin-top:3px;text-transform:uppercase;letter-spacing:.08em}
+  .tile.accent{border-color:var(--gold-2)}
+  .tile.accent .n{color:var(--gold)}
+
+  table.t{width:100%;border-collapse:collapse;font-size:13px}
+  table.t th{text-align:left;font-size:10px;text-transform:uppercase;letter-spacing:.08em;color:var(--faint);
+      font-weight:700;padding:10px 12px;border-bottom:1px solid var(--border)}
+  table.t td{padding:11px 12px;border-bottom:1px solid var(--border);vertical-align:top}
+  table.t tr:last-child td{border-bottom:none}
+  table.t tbody tr:hover{background:var(--surface-2)}
+  .tot-row td{font-weight:700;background:var(--surface-2);color:var(--gold-lite)}
+
+  .prog{height:8px;background:var(--border);border-radius:5px;overflow:hidden}
+  .prog > i{display:block;height:100%;background:linear-gradient(90deg,var(--gold-2),var(--gold));border-radius:5px;transition:width .4s}
+
+  .art{padding:14px 20px;border-bottom:1px solid var(--border);display:flex;gap:14px;align-items:flex-start}
+  .art:last-child{border-bottom:none}
+  .art:hover{background:var(--surface-2)}
+  .art .conf{width:44px;flex-shrink:0;text-align:center}
+  .art .conf .cn{font-weight:800;font-size:15px}
+  .art .conf .cbar{height:4px;background:var(--border);border-radius:3px;margin-top:3px;overflow:hidden}
+  .art .conf .cbar i{display:block;height:100%}
+  .art .body{flex:1;min-width:0}
+  .art .ti{font-weight:600;font-size:13.5px;line-height:1.4}
+  .art .rs{font-size:12px;color:var(--muted);margin-top:3px}
+  .art .meta{font-size:11.5px;color:var(--faint);margin-top:4px}
+  .art .acts{display:flex;gap:6px;flex-shrink:0;align-items:center}
+
+  .stepper{display:flex;align-items:center;gap:0;margin-bottom:26px;background:var(--surface);
+      border:1px solid var(--border);border-radius:12px;padding:14px 20px;box-shadow:var(--shadow);overflow-x:auto}
+  .step{display:flex;align-items:center;gap:9px;flex-shrink:0}
+  .step .dot{width:26px;height:26px;border-radius:50%;background:var(--border-2);color:var(--muted);
+      display:flex;align-items:center;justify-content:center;font-size:12px;font-weight:700}
+  .step.active .dot{background:var(--gold);color:#12140c;box-shadow:0 0 14px var(--gold-glow)}
+  .step.done .dot{background:var(--green);color:#062018}
+  .step .nm{font-size:12px;font-weight:600;color:var(--muted)}
+  .step.active .nm{color:var(--gold-lite)}
+  .step .conn{width:30px;height:2px;background:var(--border-2);margin:0 9px}
+
+  .empty{padding:44px 20px;text-align:center;color:var(--muted)}
+  .empty .big{font-size:15px;font-weight:600;color:var(--text);margin-bottom:4px}
+  .row{display:flex;gap:12px;align-items:center;flex-wrap:wrap}
+  .spin{width:15px;height:15px;border:2px solid rgba(18,20,12,.25);border-top-color:#12140c;border-radius:50%;
+      animation:sp .7s linear infinite;display:inline-block}
+  .btn-ghost .spin,.spin.g{border-color:var(--border-2);border-top-color:var(--gold)}
+  @keyframes sp{to{transform:rotate(360deg)}}
+  .grid2{display:grid;grid-template-columns:1fr 1fr;gap:18px}
+  @media(max-width:840px){.grid2{grid-template-columns:1fr}.sidebar{width:70px}.main{margin-left:70px}
+      .brand h1,.brand p,.nav-item span,.proj-select .lbl,.proj-select .val,.step .nm{display:none}}
+
+  #toasts{position:fixed;bottom:20px;right:20px;z-index:100;display:flex;flex-direction:column;gap:10px}
+  .toast{background:var(--elevate);color:var(--text);padding:12px 16px;border-radius:10px;font-size:13px;font-weight:500;
+      box-shadow:var(--shadow-lg);border:1px solid var(--border-2);border-left:3px solid var(--faint);
+      display:flex;align-items:center;gap:9px;animation:slidein .25s;max-width:340px}
+  .toast::before{content:"";width:7px;height:7px;border-radius:50%;background:var(--faint);flex-shrink:0}
+  .toast.ok{border-left-color:var(--gold)}.toast.ok::before{background:var(--gold)}
+  .toast.err{border-left-color:var(--red)}.toast.err::before{background:var(--red)}
+  @keyframes slidein{from{transform:translateX(20px);opacity:0}to{transform:none;opacity:1}}
+
+  .overlay{position:fixed;inset:0;background:rgba(4,5,8,.66);backdrop-filter:blur(3px);z-index:60;
+      display:flex;align-items:center;justify-content:center;padding:20px}
+  .modal{background:var(--surface);border:1px solid var(--border-2);border-radius:16px;box-shadow:var(--shadow-lg);width:100%;max-width:560px;
+      max-height:86vh;overflow:auto}
+  .modal-h{padding:18px 22px;border-bottom:1px solid var(--border);display:flex;align-items:center}
+  .modal-h h3{font-size:16px;font-weight:700}
+  .modal-h .x{margin-left:auto;cursor:pointer;color:var(--faint);font-size:20px;line-height:1;background:none;border:none}
+  .modal-b{padding:22px}
+  .plot-img{width:100%;border:1px solid var(--border);border-radius:10px;background:#fff;padding:6px}
+  .codebox{display:flex;gap:8px;flex-wrap:wrap}
+
+  /* report / markdown */
+  .doc{font-size:14px;line-height:1.75;color:#dfe3ee}
+  .doc h2{font-size:20px;font-weight:750;margin:26px 0 10px;color:var(--gold-lite)}
+  .doc h3.rh{font-size:18px;font-weight:700;margin:28px 0 10px;padding-bottom:8px;border-bottom:1px solid var(--border);color:var(--gold-lite)}
+  .doc h4{font-size:14.5px;font-weight:700;margin:18px 0 6px;color:var(--text)}
+  .doc p{margin:10px 0}
+  .doc ul{margin:8px 0 8px 20px}.doc li{margin:4px 0}
+  .doc strong{color:#fff;font-weight:650}
+</style>
 </head>
-<body class="bg-gray-100 min-h-screen">
-    <!-- Navigation -->
-    <nav class="bg-blue-600 text-white shadow-lg">
-        <div class="container mx-auto px-4 py-3">
-            <div class="flex items-center justify-between">
-                <h1 class="text-xl font-bold">AI Systematic Review</h1>
-                <div class="flex space-x-4">
-                    <button onclick="showSection('projects')" class="nav-link hover:text-blue-200">Projects</button>
-                    <button onclick="showSection('search')" class="nav-link hover:text-blue-200">Search</button>
-                    <button onclick="showSection('screening')" class="nav-link hover:text-blue-200">Screening</button>
-                    <button onclick="showSection('analysis')" class="nav-link hover:text-blue-200">Analysis</button>
-                </div>
-            </div>
-        </div>
-    </nav>
-
-    <!-- Main Content -->
-    <main class="container mx-auto px-4 py-8">
-        <!-- Projects Section -->
-        <section id="projects-section" class="section">
-            <div class="bg-white rounded-lg shadow-md p-6">
-                <div class="flex justify-between items-center mb-6">
-                    <h2 class="text-2xl font-bold text-gray-800">Systematic Review Projects</h2>
-                    <button onclick="showNewProjectModal()" class="bg-blue-600 text-white px-4 py-2 rounded-lg hover:bg-blue-700">
-                        + New Project
-                    </button>
-                </div>
-                <div id="projects-list" class="space-y-4">
-                    <!-- Projects loaded here -->
-                </div>
-            </div>
-        </section>
-
-        <!-- Search Section -->
-        <section id="search-section" class="section hidden">
-            <div class="bg-white rounded-lg shadow-md p-6">
-                <h2 class="text-2xl font-bold text-gray-800 mb-6">Literature Search</h2>
-
-                <div id="search-project-select" class="mb-6">
-                    <label class="block text-gray-700 font-medium mb-2">Select Project</label>
-                    <select id="search-project-id" class="w-full p-3 border rounded-lg" onchange="loadSearchProject()">
-                        <option value="">-- Select Project --</option>
-                    </select>
-                </div>
-
-                <div id="search-content" class="hidden">
-                    <!-- Research Question -->
-                    <div class="mb-6 p-4 bg-blue-50 rounded-lg">
-                        <h3 class="font-semibold text-blue-800">Research Question</h3>
-                        <p id="search-question" class="text-gray-700 mt-2"></p>
-                    </div>
-
-                    <!-- PICO Display -->
-                    <div id="pico-display" class="mb-6 hidden">
-                        <h3 class="font-semibold text-gray-800 mb-3">PICO Framework</h3>
-                        <div class="grid grid-cols-2 gap-4" id="pico-grid"></div>
-                    </div>
-
-                    <!-- Search Strategy -->
-                    <div class="mb-6">
-                        <div class="flex justify-between items-center mb-3">
-                            <h3 class="font-semibold text-gray-800">Search Strategy</h3>
-                            <button onclick="generateSearchStrategy()" class="bg-green-600 text-white px-4 py-2 rounded-lg hover:bg-green-700">
-                                Generate Strategy
-                            </button>
-                        </div>
-                        <div id="search-strategy" class="hidden">
-                            <div class="mb-4">
-                                <label class="block text-gray-700 font-medium mb-2">PubMed Query</label>
-                                <textarea id="pubmed-query" class="w-full p-3 border rounded-lg h-32 font-mono text-sm"></textarea>
-                            </div>
-                            <div class="mb-4">
-                                <label class="block text-gray-700 font-medium mb-2">Cochrane Query</label>
-                                <textarea id="cochrane-query" class="w-full p-3 border rounded-lg h-32 font-mono text-sm"></textarea>
-                            </div>
-                        </div>
-                    </div>
-
-                    <!-- Execute Search -->
-                    <div class="mb-6">
-                        <h3 class="font-semibold text-gray-800 mb-3">Execute Search</h3>
-                        <div class="flex gap-4">
-                            <label class="flex items-center">
-                                <input type="radio" name="search-database" value="pubmed" checked class="mr-2">
-                                PubMed
-                            </label>
-                            <label class="flex items-center">
-                                <input type="radio" name="search-database" value="cochrane" class="mr-2">
-                                Cochrane
-                            </label>
-                            <label class="flex items-center">
-                                <input type="radio" name="search-database" value="both" class="mr-2">
-                                Both
-                            </label>
-                        </div>
-                        <div class="mt-4 flex gap-4">
-                            <input type="number" id="max-results" value="500" min="10" max="5000"
-                                   class="w-32 p-2 border rounded-lg" placeholder="Max results">
-                            <button onclick="executeSearch()" class="bg-blue-600 text-white px-6 py-2 rounded-lg hover:bg-blue-700">
-                                Execute Search
-                            </button>
-                        </div>
-                    </div>
-
-                    <!-- Search Results -->
-                    <div id="search-results" class="hidden">
-                        <h3 class="font-semibold text-gray-800 mb-3">Search Results</h3>
-                        <div id="search-results-content"></div>
-                    </div>
-                </div>
-            </div>
-        </section>
-
-        <!-- Screening Section -->
-        <section id="screening-section" class="section hidden">
-            <div class="bg-white rounded-lg shadow-md p-6">
-                <h2 class="text-2xl font-bold text-gray-800 mb-6">Article Screening</h2>
-
-                <div class="mb-6">
-                    <label class="block text-gray-700 font-medium mb-2">Select Project</label>
-                    <select id="screening-project-id" class="w-full p-3 border rounded-lg" onchange="loadScreeningProject()">
-                        <option value="">-- Select Project --</option>
-                    </select>
-                </div>
-
-                <div id="screening-content" class="hidden">
-                    <!-- Screening Status -->
-                    <div id="screening-status" class="mb-6 p-4 bg-gray-50 rounded-lg">
-                        <h3 class="font-semibold text-gray-800 mb-3">Screening Progress</h3>
-                        <div class="grid grid-cols-4 gap-4" id="screening-stats"></div>
-                        <div class="mt-4">
-                            <div class="w-full bg-gray-200 rounded-full h-2.5">
-                                <div id="screening-progress-bar" class="bg-blue-600 h-2.5 rounded-full" style="width: 0%"></div>
-                            </div>
-                        </div>
-                    </div>
-
-                    <!-- Action Buttons -->
-                    <div class="mb-6 flex gap-4">
-                        <button onclick="startBatchScreening()" class="bg-green-600 text-white px-4 py-2 rounded-lg hover:bg-green-700">
-                            Start AI Screening
-                        </button>
-                        <button onclick="bulkConfirmIncludes()" class="bg-blue-600 text-white px-4 py-2 rounded-lg hover:bg-blue-700">
-                            Bulk Confirm Includes
-                        </button>
-                    </div>
-
-                    <!-- Filter Tabs -->
-                    <div class="mb-4 border-b">
-                        <div class="flex space-x-4">
-                            <button onclick="filterArticles('needs_review')" class="filter-tab px-4 py-2 border-b-2 border-blue-600 text-blue-600">
-                                Needs Review
-                            </button>
-                            <button onclick="filterArticles('include')" class="filter-tab px-4 py-2 text-gray-600 hover:text-blue-600">
-                                Included
-                            </button>
-                            <button onclick="filterArticles('exclude')" class="filter-tab px-4 py-2 text-gray-600 hover:text-blue-600">
-                                Excluded
-                            </button>
-                            <button onclick="filterArticles('unscreened')" class="filter-tab px-4 py-2 text-gray-600 hover:text-blue-600">
-                                Unscreened
-                            </button>
-                        </div>
-                    </div>
-
-                    <!-- Articles List -->
-                    <div id="articles-list" class="space-y-4">
-                        <!-- Articles loaded here -->
-                    </div>
-                </div>
-            </div>
-        </section>
-
-        <!-- Analysis Section -->
-        <section id="analysis-section" class="section hidden">
-            <div class="bg-white rounded-lg shadow-md p-6">
-                <h2 class="text-2xl font-bold text-gray-800 mb-6">Meta-Analysis</h2>
-
-                <div class="mb-6">
-                    <label class="block text-gray-700 font-medium mb-2">Select Project</label>
-                    <select id="analysis-project-id" class="w-full p-3 border rounded-lg" onchange="loadAnalysisProject()">
-                        <option value="">-- Select Project --</option>
-                    </select>
-                </div>
-
-                <div id="analysis-content" class="hidden">
-                    <!-- Project Summary -->
-                    <div id="project-summary" class="mb-6 p-4 bg-gray-50 rounded-lg">
-                        <h3 class="font-semibold text-gray-800 mb-3">Project Summary</h3>
-                        <div id="summary-stats" class="grid grid-cols-4 gap-4"></div>
-                    </div>
-
-                    <!-- Studies List -->
-                    <div class="mb-6">
-                        <div class="flex justify-between items-center mb-3">
-                            <h3 class="font-semibold text-gray-800">Included Studies</h3>
-                            <button onclick="showUploadModal()" class="bg-green-600 text-white px-4 py-2 rounded-lg hover:bg-green-700">
-                                Upload PDF
-                            </button>
-                        </div>
-                        <div id="studies-list" class="space-y-3"></div>
-                    </div>
-
-                    <!-- Run Analysis -->
-                    <div class="mb-6 p-4 bg-blue-50 rounded-lg">
-                        <h3 class="font-semibold text-gray-800 mb-3">Run Meta-Analysis</h3>
-                        <div class="grid grid-cols-2 gap-4 mb-4">
-                            <div>
-                                <label class="block text-gray-700 mb-2">Analysis Name</label>
-                                <input type="text" id="analysis-name" class="w-full p-2 border rounded-lg" placeholder="e.g., Primary Outcome">
-                            </div>
-                            <div>
-                                <label class="block text-gray-700 mb-2">Outcome</label>
-                                <select id="outcome-select" class="w-full p-2 border rounded-lg">
-                                    <option value="">-- Select Outcome --</option>
-                                </select>
-                            </div>
-                            <div>
-                                <label class="block text-gray-700 mb-2">Effect Measure</label>
-                                <select id="effect-measure" class="w-full p-2 border rounded-lg">
-                                    <option value="SMD">SMD (Standardized Mean Difference)</option>
-                                    <option value="MD">MD (Mean Difference)</option>
-                                    <option value="OR">OR (Odds Ratio)</option>
-                                    <option value="RR">RR (Risk Ratio)</option>
-                                    <option value="HR">HR (Hazard Ratio)</option>
-                                </select>
-                            </div>
-                            <div>
-                                <label class="block text-gray-700 mb-2">Model</label>
-                                <select id="analysis-model" class="w-full p-2 border rounded-lg">
-                                    <option value="random">Random Effects</option>
-                                    <option value="fixed">Fixed Effects</option>
-                                </select>
-                            </div>
-                        </div>
-                        <button onclick="runMetaAnalysis()" class="bg-blue-600 text-white px-6 py-2 rounded-lg hover:bg-blue-700">
-                            Run Analysis
-                        </button>
-                    </div>
-
-                    <!-- Analysis Results -->
-                    <div id="analysis-results" class="hidden">
-                        <h3 class="font-semibold text-gray-800 mb-3">Results</h3>
-                        <div id="results-content"></div>
-                    </div>
-
-                    <!-- Generate Report -->
-                    <div class="mt-6 p-4 bg-green-50 rounded-lg">
-                        <h3 class="font-semibold text-gray-800 mb-3">Generate Report</h3>
-                        <div class="flex gap-4">
-                            <button onclick="generateReport()" class="bg-green-600 text-white px-6 py-2 rounded-lg hover:bg-green-700">
-                                Generate Full Report
-                            </button>
-                            <button onclick="generatePRISMA()" class="bg-blue-600 text-white px-6 py-2 rounded-lg hover:bg-blue-700">
-                                Generate PRISMA Diagram
-                            </button>
-                        </div>
-                    </div>
-                </div>
-            </div>
-        </section>
-    </main>
-
-    <!-- New Project Modal -->
-    <div id="new-project-modal" class="modal hidden fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-50">
-        <div class="bg-white rounded-lg p-6 w-full max-w-2xl mx-4">
-            <h3 class="text-xl font-bold text-gray-800 mb-4">Create New Project</h3>
-            <form id="new-project-form">
-                <div class="mb-4">
-                    <label class="block text-gray-700 font-medium mb-2">Project Name</label>
-                    <input type="text" id="project-name" class="w-full p-3 border rounded-lg" required
-                           placeholder="e.g., SGLT2 Inhibitors in Heart Failure">
-                </div>
-                <div class="mb-4">
-                    <label class="block text-gray-700 font-medium mb-2">Research Question</label>
-                    <textarea id="research-question" class="w-full p-3 border rounded-lg h-24" required
-                              placeholder="e.g., What is the effect of SGLT2 inhibitors on cardiovascular outcomes in patients with heart failure?"></textarea>
-                </div>
-                <div class="mb-4">
-                    <label class="block text-gray-700 font-medium mb-2">Inclusion Criteria (one per line)</label>
-                    <textarea id="inclusion-criteria" class="w-full p-3 border rounded-lg h-24"
-                              placeholder="Randomized controlled trials&#10;Adult patients with heart failure&#10;SGLT2 inhibitor intervention"></textarea>
-                </div>
-                <div class="mb-4">
-                    <label class="block text-gray-700 font-medium mb-2">Exclusion Criteria (one per line)</label>
-                    <textarea id="exclusion-criteria" class="w-full p-3 border rounded-lg h-24"
-                              placeholder="Animal studies&#10;Conference abstracts only&#10;Non-English language"></textarea>
-                </div>
-                <div class="flex justify-end gap-4">
-                    <button type="button" onclick="hideNewProjectModal()" class="px-4 py-2 border rounded-lg hover:bg-gray-100">
-                        Cancel
-                    </button>
-                    <button type="submit" class="px-4 py-2 bg-blue-600 text-white rounded-lg hover:bg-blue-700">
-                        Create Project
-                    </button>
-                </div>
-            </form>
-        </div>
+<body>
+<div class="app">
+  <aside class="sidebar">
+    <div class="brand">
+      <div class="mark">
+        <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M9 3h6M10 3v6.5L5 18a2 2 0 0 0 1.8 3h10.4A2 2 0 0 0 19 18l-5-8.5V3"/><path d="M7.5 14h9"/>
+        </svg>
+      </div>
+      <div>
+        <h1>MetaAnalysis<span>Labs</span></h1>
+        <p>AI systematic reviews</p>
+      </div>
     </div>
-
-    <!-- Upload PDF Modal -->
-    <div id="upload-modal" class="modal hidden fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-50">
-        <div class="bg-white rounded-lg p-6 w-full max-w-md mx-4">
-            <h3 class="text-xl font-bold text-gray-800 mb-4">Upload Study PDF</h3>
-            <form id="upload-form">
-                <div class="mb-4">
-                    <label class="block text-gray-700 font-medium mb-2">PDF File</label>
-                    <input type="file" id="pdf-file" accept=".pdf" class="w-full p-3 border rounded-lg" required>
-                </div>
-                <div class="flex justify-end gap-4">
-                    <button type="button" onclick="hideUploadModal()" class="px-4 py-2 border rounded-lg hover:bg-gray-100">
-                        Cancel
-                    </button>
-                    <button type="submit" class="px-4 py-2 bg-blue-600 text-white rounded-lg hover:bg-blue-700">
-                        Upload & Extract
-                    </button>
-                </div>
-            </form>
-        </div>
+    <div class="proj-select" onclick="go('projects')">
+      <div class="lbl">Active project</div>
+      <div class="val" id="projSelVal">None selected</div>
     </div>
+    <nav id="nav"></nav>
+    <div class="sidebar-foot">Fable-powered</div>
+  </aside>
 
-    <!-- Loading Overlay -->
-    <div id="loading-overlay" class="hidden fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-50">
-        <div class="bg-white rounded-lg p-6 text-center">
-            <div class="animate-spin rounded-full h-12 w-12 border-b-2 border-blue-600 mx-auto mb-4"></div>
-            <p id="loading-message" class="text-gray-700">Loading...</p>
-        </div>
+  <div class="main">
+    <div class="topbar">
+      <div class="crumb" id="crumb">Projects</div>
+      <div class="spacer"></div>
+      <button class="btn btn-ghost btn-sm" onclick="window.open('/docs','_blank')">API docs</button>
     </div>
+    <div class="content" id="view"></div>
+  </div>
+</div>
+<div id="toasts"></div>
+<div id="modalRoot"></div>
 
-    <!-- Scripts -->
-    <script src="js/app.js"></script>
-    <script src="js/search.js"></script>
-    <script src="js/screening.js"></script>
-    <script src="js/analysis.js"></script>
+<script>
+const API='/api';
+const S={project:null, projects:[], view:'projects', status:null, filter:'include', report:null,
+         token:localStorage.getItem('mal_token'), user:null, requireAuth:false};
+const STEPS=[
+  {id:'projects',name:'Projects',ico:'M3 7h18M3 12h18M3 17h18'},
+  {id:'search',name:'Search',ico:'M11 19a8 8 0 1 0 0-16 8 8 0 0 0 0 16zM21 21l-4.3-4.3'},
+  {id:'screening',name:'Screening',ico:'M9 11l3 3 8-8M20 12v6a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h9'},
+  {id:'include',name:'Include & extract',ico:'M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8zM14 2v6h6'},
+  {id:'analysis',name:'Analysis',ico:'M3 3v18h18M18 17V9M13 17V5M8 17v-4'},
+  {id:'report',name:'Report',ico:'M8 6h11M8 12h11M8 18h11M4 6h.01M4 12h.01M4 18h.01'},
+];
+const WF=['search','screening','include','analysis','report'];
+
+async function api(path,opts={}){
+  opts.headers=opts.headers||{};
+  if(S.token)opts.headers['Authorization']='Bearer '+S.token;
+  const r=await fetch(API+path,opts);
+  if(r.status===401){S.token=null;localStorage.removeItem('mal_token');if(S.requireAuth){authGate()}}
+  if(!r.ok){let m=r.statusText;try{m=(await r.json()).detail||m}catch{}throw new Error(m)}
+  const ct=r.headers.get('content-type')||'';
+  return ct.includes('json')?r.json():r.text();
+}
+function toast(msg,kind=''){const t=document.createElement('div');t.className='toast '+kind;t.textContent=msg;
+  document.getElementById('toasts').appendChild(t);setTimeout(()=>t.remove(),3600)}
+function esc(s){return(s==null?'':''+s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]))}
+function icon(p){return`<svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="${p}"/></svg>`}
+function confColor(d){return d==='include'?'var(--green)':d==='exclude'?'var(--red)':'var(--amber)'}
+function fmtType(t){return t==='systematic_review'?'Systematic review':'Meta-analysis'}
+function titleCase(s){return s?s.replace(/_/g,' ').replace(/\b\w/g,c=>c.toUpperCase()):''}
+function busy(btn){btn.disabled=true;btn.dataset.html=btn.innerHTML;btn.innerHTML='<span class="spin"></span> Working…'}
+function unbusy(btn){btn.disabled=false;if(btn.dataset.html)btn.innerHTML=btn.dataset.html}
+function modal(title,body){document.getElementById('modalRoot').innerHTML=`<div class="overlay" onclick="if(event.target===this)closeModal()">
+    <div class="modal"><div class="modal-h"><h3>${esc(title)}</h3><button class="x" onclick="closeModal()">×</button></div>
+    <div class="modal-b">${body}</div></div></div>`}
+function closeModal(){document.getElementById('modalRoot').innerHTML=''}
+
+function renderNav(){
+  document.getElementById('nav').innerHTML=STEPS.map((s,i)=>{
+    const active=S.view===s.id?'active':'';
+    const stepN=i>0?`<span class="step-n">${i}</span>`:'';
+    return`<button class="nav-item ${active}" onclick="go('${s.id}')">${icon(s.ico)}<span>${s.name}</span>${stepN}</button>`;
+  }).join('');
+  document.getElementById('projSelVal').textContent=S.project?S.project.name:'None selected';
+  document.getElementById('crumb').innerHTML=S.project
+    ? `${esc(S.project.name)} &nbsp;·&nbsp; <b>${STEPS.find(s=>s.id===S.view).name}</b>`
+    : STEPS.find(s=>s.id===S.view).name;
+}
+function stepper(cur){
+  const idx=WF.indexOf(cur);
+  return`<div class="stepper">${WF.map((w,i)=>{
+    const st=STEPS.find(s=>s.id===w);
+    const cls=i<idx?'done':i===idx?'active':'';
+    const conn=i<WF.length-1?'<div class="conn"></div>':'';
+    return`<div class="step ${cls}"><div class="dot">${i<idx?'✓':i+1}</div><div class="nm">${st.name}</div></div>${conn}`;
+  }).join('')}</div>`;
+}
+function go(view){
+  if(view!=='projects'&&!S.project){toast('Select or create a project first');view='projects'}
+  S.view=view;renderNav();
+  ({projects:renderProjects,search:renderSearch,screening:renderScreening,include:renderInclude,analysis:renderAnalysis,report:renderReport}[view])();
+}
+
+/* Projects */
+async function renderProjects(){
+  const v=document.getElementById('view');
+  v.innerHTML=`<div class="eyebrow">Workspace</div><div class="page-title">Projects</div>
+    <div class="page-sub">Each project is one systematic review — from research question to publication-ready manuscript.</div>
+    <div class="row" style="margin-bottom:18px"><button class="btn btn-primary" onclick="newProjectModal()">${icon('M12 5v14M5 12h14')} New review</button></div>
+    <div id="projList"><div class="empty"><span class="spin g"></span></div></div>`;
+  try{S.projects=await api('/projects/')}catch(e){toast(e.message,'err')}
+  const list=document.getElementById('projList');
+  if(!S.projects.length){list.innerHTML=`<div class="card"><div class="empty"><div class="big">No projects yet</div>Create your first systematic review to begin.</div></div>`;return}
+  list.innerHTML=S.projects.map(p=>`
+    <div class="card">
+      <div class="card-b" style="display:flex;gap:16px;align-items:center">
+        <div style="flex:1;min-width:0;cursor:pointer" onclick="openProject(${p.id})">
+          <div style="font-weight:650;font-size:15px">${esc(p.name)}</div>
+          <div style="color:var(--muted);font-size:12.5px;margin-top:3px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(p.research_question||'')}</div>
+        </div>
+        <span class="badge b-gold">${fmtType(p.review_type)}</span>
+        <span class="badge b-gray">${titleCase(p.status||'created')}</span>
+        <button class="icon-btn" title="Delete project" onclick="deleteProject(${p.id},event)">${icon('M3 6h18M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2m2 0v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6')}</button>
+        <div style="cursor:pointer" onclick="openProject(${p.id})">${icon('M9 18l6-6-6-6')}</div>
+      </div>
+    </div>`).join('');
+}
+function deleteProject(id,ev){
+  ev.stopPropagation();
+  const p=S.projects.find(x=>x.id===id);
+  modal('Delete project',`<p style="color:var(--muted);font-size:13.5px;margin-bottom:8px">
+    Permanently delete <b style="color:var(--text)">${esc(p?p.name:'this project')}</b> and all its articles, screening decisions, studies, and analyses?</p>
+    <p style="color:var(--red);font-size:12.5px;margin-bottom:18px">This cannot be undone.</p>
+    <div class="row" style="justify-content:flex-end">
+      <button class="btn btn-ghost" onclick="closeModal()">Cancel</button>
+      <button class="btn" style="background:var(--red);color:#fff" onclick="confirmDelete(${id},this)">Delete permanently</button></div>`);
+}
+async function confirmDelete(id,btn){
+  busy(btn);
+  try{await api('/projects/'+id,{method:'DELETE'});
+    if(S.project&&S.project.id===id)S.project=null;
+    closeModal();toast('Project deleted','ok');renderNav();renderProjects()}
+  catch(e){toast(e.message,'err');unbusy(btn)}
+}
+async function openProject(id){
+  try{S.project=await api('/projects/'+id);S.report=null;toast('Opened: '+S.project.name,'ok');go('search')}catch(e){toast(e.message,'err')}
+}
+function newProjectModal(){
+  modal('New systematic review',`
+    <div class="field"><label class="f">Project name</label><input class="f" id="np-name" placeholder="e.g. Impella + VA-ECMO vs VA-ECMO alone"></div>
+    <div class="field"><label class="f">Research question</label>
+      <textarea class="f" id="np-q" placeholder="In [population], does [intervention] vs [comparator] affect [outcome]?"></textarea></div>
+    <div class="grid2">
+      <div class="field"><label class="f">Inclusion criteria (one per line)</label>
+        <textarea class="f" id="np-inc" placeholder="Adults with…&#10;Studies comparing…&#10;Reports mortality…"></textarea></div>
+      <div class="field"><label class="f">Exclusion criteria (one per line)</label>
+        <textarea class="f" id="np-exc" placeholder="Reviews and meta-analyses&#10;Case reports&#10;Non-human studies"></textarea></div>
+    </div>
+    <div class="field"><label class="f">Review type</label>
+      <select class="f" id="np-type"><option value="meta_analysis">Meta-analysis (excludes reviews)</option>
+      <option value="systematic_review">Systematic review</option></select></div>
+    <div class="row" style="justify-content:flex-end;margin-top:8px">
+      <button class="btn btn-ghost" onclick="closeModal()">Cancel</button>
+      <button class="btn btn-primary" onclick="createProject(this)">Create review</button>
+    </div>`);
+}
+async function createProject(btn){
+  const lines=id=>document.getElementById(id).value.split('\n').map(s=>s.trim()).filter(Boolean);
+  const body={name:document.getElementById('np-name').value.trim(),
+    research_question:document.getElementById('np-q').value.trim(),
+    review_type:document.getElementById('np-type').value,
+    inclusion_criteria:lines('np-inc'),exclusion_criteria:lines('np-exc')};
+  if(body.name.length<1||body.research_question.length<10){toast('Add a name and a fuller research question');return}
+  busy(btn);
+  try{S.project=await api('/projects/',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
+    closeModal();toast('Project created','ok');go('search')}
+  catch(e){toast(e.message,'err');unbusy(btn)}
+}
+
+/* Search */
+async function renderSearch(){
+  const v=document.getElementById('view');
+  v.innerHTML=stepper('search')+`
+    <div class="eyebrow">Step 1</div><div class="page-title">Search strategy</div>
+    <div class="page-sub">AI builds a sensitivity-first PubMed query (Population AND Intervention — no outcome filter), then fetches the full result set.</div>
+    <div class="card"><div class="card-h"><div class="ibadge">${icon('M5 3l14 9-14 9V3z')}</div><h3>Generate strategy</h3><span class="desc">Claude extracts PICO and builds the query</span></div>
+      <div class="card-b">
+        <button class="btn btn-primary" onclick="genStrategy(this)">Generate search strategy</button>
+        <div id="strategyOut" style="margin-top:16px"></div>
+      </div></div>
+    <div class="card" id="execCard" style="display:none"><div class="card-h"><div class="ibadge">${icon('M11 19a8 8 0 1 0 0-16 8 8 0 0 0 0 16zM21 21l-4.3-4.3')}</div><h3>Execute search</h3><span class="desc">Fetch up to 10,000 records from PubMed</span></div>
+      <div class="card-b">
+        <div class="row" style="align-items:flex-end;margin-bottom:16px">
+          <div style="flex:1;min-width:150px"><label class="f">Published from (optional)</label>
+            <input class="f" id="dateFrom" type="date"></div>
+          <div style="flex:1;min-width:150px"><label class="f">Published to (optional)</label>
+            <input class="f" id="dateTo" type="date"></div>
+        </div>
+        <div class="hint" style="margin:-8px 0 14px">Leave blank to search all dates. Restricts by article publication date.</div>
+        <button class="btn btn-primary" onclick="execSearch(this)">Run PubMed search</button>
+        <div id="searchOut" style="margin-top:16px"></div>
+      </div></div>`;
+  try{const arts=await api(`/search/${S.project.id}/articles`);if(arts.length){
+    document.getElementById('execCard').style.display='';
+    document.getElementById('searchOut').innerHTML=resultBanner(arts.length);
+  }}catch{}
+}
+async function genStrategy(btn){
+  busy(btn);
+  try{const s=await api(`/search/strategy/${S.project.id}`,{method:'POST'});
+    document.getElementById('strategyOut').innerHTML=`
+      <div class="tiles" style="margin-bottom:14px">
+        <div class="tile"><div class="l">Population</div><div style="font-size:12.5px;font-weight:600;margin-top:6px">${esc((s.pico.population||'').slice(0,90))}</div></div>
+        <div class="tile"><div class="l">Intervention</div><div style="font-size:12.5px;font-weight:600;margin-top:6px">${esc((s.pico.intervention||'').slice(0,90))}</div></div>
+        <div class="tile"><div class="l">Comparator</div><div style="font-size:12.5px;font-weight:600;margin-top:6px">${esc((s.pico.comparison||'').slice(0,90))}</div></div>
+      </div>
+      <label class="f">PubMed query</label>
+      <div style="font-family:ui-monospace,monospace;font-size:11.5px;background:var(--bg);border:1px solid var(--border);
+        border-radius:9px;padding:12px;max-height:150px;overflow:auto;color:var(--muted)">${esc(s.pubmed_query)}</div>`;
+    document.getElementById('execCard').style.display='';
+    toast('Strategy generated','ok');unbusy(btn);
+  }catch(e){toast(e.message,'err');unbusy(btn)}
+}
+function resultBanner(n){return`<span class="badge b-gold" style="font-size:13px;padding:6px 14px">${icon('M9 11l3 3 8-8')} ${n} articles retrieved &amp; embedded</span>
+  <div style="margin-top:14px"><button class="btn btn-primary" onclick="go('screening')">Continue to screening →</button></div>`}
+function toPubDate(v){return v?v.replace(/-/g,'/'):null}  // YYYY-MM-DD -> YYYY/MM/DD
+async function execSearch(btn){
+  busy(btn);
+  const df=toPubDate(document.getElementById('dateFrom')?.value);
+  const dt=toPubDate(document.getElementById('dateTo')?.value);
+  try{const r=await api('/search/execute',{method:'POST',headers:{'Content-Type':'application/json'},
+    body:JSON.stringify({project_id:S.project.id,database:'pubmed',date_from:df,date_to:dt})});
+    const n=r.searches.reduce((a,s)=>a+(s.total_found||0),0);
+    document.getElementById('searchOut').innerHTML=resultBanner(n);
+    toast(`Fetched ${n} articles`,'ok');unbusy(btn);
+  }catch(e){toast(e.message,'err');unbusy(btn)}
+}
+
+/* Screening */
+let screenPoll=null;
+async function renderScreening(){
+  const v=document.getElementById('view');
+  v.innerHTML=stepper('screening')+`
+    <div class="eyebrow">Step 2</div><div class="page-title">Screening</div>
+    <div class="page-sub">Fast advisory AI review (Haiku first-pass → Sonnet escalation). You have the final say on every article.</div>
+    <div id="screenTop"></div>
+    <div class="card"><div class="card-h"><h3>Articles</h3>
+      <div class="spacer" style="flex:1"></div>
+      <select class="f" style="width:auto" id="screenFilter" onchange="S.filter=this.value;loadArticles()">
+        <option value="include">AI: include</option><option value="maybe">AI: maybe</option>
+        <option value="exclude">AI: exclude</option></select>
+    </div><div id="artList"></div></div>`;
+  document.getElementById('screenFilter').value=S.filter;
+  await refreshScreenStatus();
+}
+async function refreshScreenStatus(){
+  let st;try{st=await api(`/screening/${S.project.id}/status`)}catch(e){return}
+  S.status=st;
+  const top=document.getElementById('screenTop');if(!top)return;
+  const d=st.ai_decisions||{include:0,exclude:0,maybe:0};
+  const running=st.remaining>0&&st.screened>0;
+  top.innerHTML=`
+    <div class="card"><div class="card-b">
+      <div class="row" style="justify-content:space-between;margin-bottom:14px">
+        <div><b>${st.screened}</b> / ${st.total_articles} screened
+          ${st.quality?`&nbsp;·&nbsp;<span class="badge b-gray">${st.quality.no_abstract} no-abstract</span>
+          ${st.quality.screening_errors?`<span class="badge b-red">${st.quality.screening_errors} errors</span>`:''}`:''}</div>
+        <div class="row">
+          ${st.screened===0?`<button class="btn btn-primary" onclick="startScreening(this)">Start screening</button>`:''}
+          <button class="btn btn-ghost btn-sm" onclick="seedModal()">Seed-check</button>
+          <button class="btn btn-ghost btn-sm" onclick="runAudit(this)">Audit excludes</button>
+        </div>
+      </div>
+      <div class="prog"><i style="width:${st.total_articles?Math.round(st.screened/st.total_articles*100):0}%"></i></div>
+      <div style="display:flex;gap:22px;margin-top:16px;align-items:center;flex-wrap:wrap">
+        ${donut(d)}
+        <div style="flex:1;min-width:260px"><div class="tiles">
+          <div class="tile"><div class="n" style="color:var(--green)">${d.include}</div><div class="l">Include</div></div>
+          <div class="tile"><div class="n" style="color:var(--amber)">${d.maybe}</div><div class="l">Maybe</div></div>
+          <div class="tile"><div class="n" style="color:var(--red)">${d.exclude}</div><div class="l">Exclude</div></div>
+          <div class="tile accent"><div class="n">${st.final_decisions?st.final_decisions.include:0}</div><div class="l">Confirmed</div></div>
+        </div></div>
+      </div>
+      ${st.exclusion_reasons&&Object.keys(st.exclusion_reasons).length?`<div style="margin-top:14px;font-size:12px;color:var(--muted)">
+        <b style="color:var(--text)">Exclusion reasons:</b> ${Object.entries(st.exclusion_reasons).map(([k,vv])=>`${esc(k)} (${vv})`).join(' · ')}</div>`:''}
+      ${d.include>0?`<div style="margin-top:16px" class="row"><button class="btn btn-primary" onclick="go('include')">Confirm inclusions & extract →</button>
+        <button class="btn btn-ghost" onclick="addArticleModal()">+ Add article manually</button></div>`:''}
+    </div></div>`;
+  if(running){clearTimeout(screenPoll);screenPoll=setTimeout(refreshScreenStatus,4000)}
+  if(st.screened>0)loadArticles();
+}
+function donut(d){
+  const tot=(d.include+d.maybe+d.exclude)||1;const C=2*Math.PI*40;let off=0;
+  const seg=(val,col)=>{const len=val/tot*C;const s=`<circle r="40" cx="50" cy="50" fill="none" stroke="${col}" stroke-width="16"
+    stroke-dasharray="${len} ${C-len}" stroke-dashoffset="${-off}" transform="rotate(-90 50 50)"/>`;off+=len;return s};
+  return`<svg width="108" height="108" viewBox="0 0 100 100">
+    <circle r="40" cx="50" cy="50" fill="none" stroke="var(--border)" stroke-width="16"/>
+    ${seg(d.exclude,'var(--red)')}${seg(d.maybe,'var(--amber)')}${seg(d.include,'var(--green)')}
+    <text x="50" y="48" text-anchor="middle" font-size="17" font-weight="700" fill="var(--text)">${tot}</text>
+    <text x="50" y="62" text-anchor="middle" font-size="8" fill="var(--muted)">articles</text></svg>`;
+}
+async function startScreening(btn){
+  busy(btn);
+  try{await api(`/screening/${S.project.id}/batch`,{method:'POST',headers:{'Content-Type':'application/json'},body:'{}'});
+    toast('Screening started','ok');setTimeout(refreshScreenStatus,1500)}
+  catch(e){toast(e.message,'err');unbusy(btn)}
+}
+async function loadArticles(){
+  const list=document.getElementById('artList');if(!list)return;
+  try{const arts=await api(`/screening/${S.project.id}/articles?filter_by=${S.filter}&limit=60`);
+    if(!arts.length){list.innerHTML='<div class="empty">No articles with this decision.</div>';return}
+    list.innerHTML=arts.map(a=>{const s=a.screening||{};const dec=s.ai_decision||'—';const c=s.ai_confidence||0;
+      return`<div class="art">
+        <div class="conf"><div class="cn" style="color:${confColor(dec)}">${c}%</div>
+          <div class="cbar"><i style="width:${c}%;background:${confColor(dec)}"></i></div></div>
+        <div class="body"><div class="ti">${esc(a.title)}</div>
+          <div class="rs">${esc((s.ai_reasoning||'').slice(0,180))}</div>
+          <div class="meta">${esc((a.authors&&a.authors[0])||'')} · ${esc(a.journal||'')} · ${a.year||''}
+            ${s.ai_exclusion_reason?`· <span class="badge b-red" style="padding:1px 7px">${esc(s.ai_exclusion_reason)}</span>`:''}
+            ${s.ai_model&&s.ai_model.includes('sonnet')?'· <span class="badge b-gold" style="padding:1px 7px">escalated</span>':''}
+            ${s.final_decision==='include'?'· <span class="badge b-green" style="padding:1px 7px">confirmed</span>':''}</div></div>
+        <div class="acts">
+          <button class="btn btn-sm btn-green" onclick="decide(${a.id},'include',this)">Include</button>
+          <button class="btn btn-sm btn-red-ghost" onclick="decide(${a.id},'exclude',this)">Exclude</button>
+        </div></div>`}).join('');
+  }catch(e){list.innerHTML=`<div class="empty">${esc(e.message)}</div>`}
+}
+async function decide(aid,decision,btn){
+  btn.disabled=true;
+  try{await api(`/screening/article/${aid}`,{method:'PUT',headers:{'Content-Type':'application/json'},
+    body:JSON.stringify({user_decision:decision})});
+    toast('Marked '+decision,'ok');btn.closest('.art').style.opacity=.45}
+  catch(e){toast(e.message,'err');btn.disabled=false}
+}
+function seedModal(){
+  modal('Seed-check — recall validation',`<p style="color:var(--muted);margin-bottom:14px;font-size:13px">
+    Enter PMIDs of studies you KNOW should be included. We verify each was retrieved by the search and not excluded by screening.</p>
+    <div class="field"><label class="f">Known-eligible PMIDs (comma-separated)</label>
+      <input class="f" id="seed-pmids" placeholder="27709750, 33032450, 38701397"></div>
+    <div class="row" style="justify-content:flex-end"><button class="btn btn-primary" onclick="runSeed(this)">Check recall</button></div>
+    <div id="seedOut" style="margin-top:14px"></div>`);
+}
+async function runSeed(btn){
+  const pmids=document.getElementById('seed-pmids').value.split(',').map(s=>s.trim()).filter(Boolean);
+  if(!pmids.length){toast('Enter at least one PMID');return}busy(btn);
+  try{const r=await api(`/screening/${S.project.id}/seed-check`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({pmids})});
+    document.getElementById('seedOut').innerHTML=`
+      <div class="tiles"><div class="tile"><div class="n">${Math.round(r.search_recall.rate*100)}%</div><div class="l">Search recall</div></div>
+      <div class="tile"><div class="n">${Math.round(r.screening_recall.rate*100)}%</div><div class="l">Screening recall</div></div></div>
+      <table class="t" style="margin-top:12px"><thead><tr><th>PMID</th><th>Retrieved</th><th>Decision</th></tr></thead><tbody>
+      ${r.details.map(d=>`<tr><td>${esc(d.pmid)}</td><td>${d.retrieved?'✓':'<span style="color:var(--red)">missed</span>'}</td>
+        <td>${d.ai_decision||'—'}${d.issue?` <span class="badge b-amber" style="padding:1px 6px">${esc(d.issue.slice(0,24))}</span>`:''}</td></tr>`).join('')}
+      </tbody></table>`;unbusy(btn)}
+  catch(e){toast(e.message,'err');unbusy(btn)}
+}
+async function runAudit(btn){
+  busy(btn);
+  try{const r=await api(`/screening/${S.project.id}/audit-excludes`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({sample_size:30})});
+    unbusy(btn);
+    modal('Exclude audit — measured recall',`<p style="color:var(--muted);font-size:13px;margin-bottom:14px">
+      Re-screened a random sample of excluded articles with the strong model to estimate false-exclusions.</p>
+      <div class="tiles"><div class="tile"><div class="n">${r.sampled}</div><div class="l">Sampled</div></div>
+        <div class="tile"><div class="n" style="color:${r.flipped_to_include_or_maybe?'var(--amber)':'var(--green)'}">${r.flipped_to_include_or_maybe}</div><div class="l">Flipped</div></div>
+        <div class="tile"><div class="n">${(r.estimated_false_exclusion_rate*100).toFixed(1)}%</div><div class="l">False-exclude rate</div></div></div>
+      <p style="margin-top:12px;font-size:12.5px;color:var(--muted)">95% CI: ${(r.wilson_95ci[0]*100).toFixed(1)}%–${(r.wilson_95ci[1]*100).toFixed(1)}% ·
+      projected ~${r.projected_missed_excludes} missed across all ${r.total_excluded} excludes.</p>`);}
+  catch(e){toast(e.message,'err');unbusy(btn)}
+}
+function addArticleModal(){
+  modal('Add an article manually',`
+    <div class="field"><label class="f">By PubMed ID</label><input class="f" id="add-pmid" placeholder="29240628"></div>
+    <p style="text-align:center;color:var(--faint);font-size:12px;margin:6px 0">— or enter details —</p>
+    <div class="field"><label class="f">Title</label><input class="f" id="add-title" placeholder="Study title"></div>
+    <div class="field"><label class="f">Abstract</label><textarea class="f" id="add-abs"></textarea></div>
+    <div class="row" style="justify-content:flex-end"><button class="btn btn-primary" onclick="addArticle(this)">Add as included</button></div>`);
+}
+async function addArticle(btn){
+  const pmid=document.getElementById('add-pmid').value.trim();
+  const body=pmid?{pmid,mark_included:true}:{title:document.getElementById('add-title').value.trim(),
+    abstract:document.getElementById('add-abs').value.trim(),mark_included:true};
+  if(!pmid&&!body.title){toast('Enter a PMID or a title');return}busy(btn);
+  try{await api(`/screening/${S.project.id}/add-article`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
+    closeModal();toast('Article added','ok');refreshScreenStatus()}catch(e){toast(e.message,'err');unbusy(btn)}
+}
+
+/* Include & extract */
+async function renderInclude(){
+  const v=document.getElementById('view');
+  v.innerHTML=stepper('include')+`
+    <div class="eyebrow">Step 3</div><div class="page-title">Confirm inclusions & extract</div>
+    <div class="page-sub">Lock the final analysis set, upload full-text PDFs, and extract the numbers (timepoint-aware, with provenance).</div>
+    <div id="incBody"><div class="empty"><span class="spin g"></span></div></div>`;
+  try{const c=await api(`/studies/${S.project.id}/inclusion-candidates`);renderCandidates(c)}
+  catch(e){document.getElementById('incBody').innerHTML=`<div class="empty">${esc(e.message)}</div>`}
+}
+function renderCandidates(c){
+  const b=document.getElementById('incBody');
+  if(!c.candidates.length){b.innerHTML=`<div class="card"><div class="empty"><div class="big">No candidates yet</div>Confirm some includes in screening first.</div></div>`;return}
+  b.innerHTML=`
+    <div class="card"><div class="card-h"><h3>Final inclusion set</h3>
+      <span class="desc">${c.confirmed_count}/${c.candidate_count} confirmed for analysis</span>
+      <div class="spacer" style="flex:1"></div>
+      <button class="btn btn-primary btn-sm" onclick="confirmAll(this)">Confirm all & lock</button></div>
+      <div style="overflow:auto"><table class="t"><thead><tr><th>Study</th><th>T/A</th><th>Full-text</th><th>PDF</th><th>Confirmed</th><th></th></tr></thead><tbody>
+      ${c.candidates.map(x=>`<tr>
+        <td><b>${esc((x.title||'').slice(0,70))}</b><div style="color:var(--faint);font-size:11px">${x.year||''} ${x.manually_added?'· manual':''}</div></td>
+        <td><span class="badge b-green">${x.ta_decision||'—'}</span></td>
+        <td>${x.ft_decision?`<span class="badge b-blue">${x.ft_decision}</span>`:'—'}</td>
+        <td>${x.has_fulltext?'✓':`<label class="btn btn-ghost btn-sm" style="cursor:pointer">Upload<input type="file" accept=".pdf" hidden onchange="uploadFT(${x.article_id},this)"></label>`}</td>
+        <td>${x.confirmed_for_analysis?'<span class="badge b-green">✓ locked</span>':'—'}</td>
+        <td>${x.has_fulltext&&x.confirmed_for_analysis?`<button class="btn btn-ghost btn-sm" onclick="extractOne(${x.article_id},this)">Extract</button>`:''}</td>
+      </tr>`).join('')}</tbody></table></div></div>
+    <div class="row"><button class="btn btn-ghost" onclick="ftScreen(this)">Run full-text screening on uploaded PDFs</button>
+      <button class="btn btn-primary" onclick="go('analysis')">Go to analysis →</button></div>`;
+}
+async function confirmAll(btn){
+  busy(btn);
+  try{const c=await api(`/studies/${S.project.id}/inclusion-candidates`);
+    const ids=c.candidates.map(x=>x.article_id);
+    await api(`/studies/${S.project.id}/confirm-inclusion`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({article_ids:ids})});
+    toast(`Locked ${ids.length} studies for analysis`,'ok');renderInclude()}
+  catch(e){toast(e.message,'err');unbusy(btn)}
+}
+async function uploadFT(aid,input){
+  if(!input.files.length)return;const fd=new FormData();fd.append('file',input.files[0]);
+  toast('Uploading PDF…');
+  try{await api(`/screening/${S.project.id}/article/${aid}/fulltext`,{method:'POST',body:fd});toast('Full text stored','ok');renderInclude()}
+  catch(e){toast(e.message,'err')}
+}
+async function ftScreen(btn){busy(btn);
+  try{const r=await api(`/screening/${S.project.id}/fulltext-screen`,{method:'POST'});
+    toast(`Full-text screened: ${r.ft_include||0} include, ${r.ft_exclude||0} exclude`,'ok');renderInclude()}
+  catch(e){toast(e.message,'err');unbusy(btn)}
+}
+async function extractOne(aid,btn){busy(btn);
+  try{const st=await api(`/studies/${S.project.id}`);const study=st.find(s=>s.article_id===aid);
+    if(!study){toast('Confirm inclusion first');unbusy(btn);return}
+    await api(`/studies/${study.id}/extract`,{method:'POST'});
+    toast('Extracted — opening viewer','ok');window.open(`/static/extraction.html?study_id=${study.id}`,'_blank');unbusy(btn)}
+  catch(e){toast(e.message,'err');unbusy(btn)}
+}
+
+/* Analysis */
+async function renderAnalysis(){
+  const v=document.getElementById('view');
+  v.innerHTML=stepper('analysis')+`
+    <div class="eyebrow">Step 4</div><div class="page-title">Statistical analysis</div>
+    <div class="page-sub">Random-effects meta-analysis of every poolable outcome, with plots, tables, and reproducible R + Python code.</div>
+    <div class="row" style="margin-bottom:18px"><button class="btn btn-primary" onclick="runComplete(this)">${icon('M3 3v18h18M18 17V9M13 17V5M8 17v-4')} Run complete analysis</button></div>
+    <div id="anOut"></div>`;
+}
+async function runComplete(btn){
+  busy(btn);const out=document.getElementById('anOut');
+  out.innerHTML='<div class="empty"><span class="spin g"></span> Pooling outcomes & rendering plots…</div>';
+  try{const r=await api(`/analysis/${S.project.id}/complete`,{method:'POST'});renderAnalysisResult(r);unbusy(btn)}
+  catch(e){out.innerHTML=`<div class="card"><div class="empty">${esc(e.message)}</div></div>`;unbusy(btn)}
+}
+function fileUrl(path){return`${API}/analysis/${S.project.id}/file/${path.split('/').pop()}`}
+function renderAnalysisResult(r){
+  const out=document.getElementById('anOut');
+  const bt=r.baseline_table.totals;
+  let html=`<div class="tiles" style="margin-bottom:18px">
+    <div class="tile accent"><div class="n">${r.n_confirmed_studies}</div><div class="l">Studies</div></div>
+    <div class="tile"><div class="n">${bt.total_n||'—'}</div><div class="l">Total patients</div></div>
+    <div class="tile"><div class="n">${r.analyses.length}</div><div class="l">Pooled outcomes</div></div>
+    <div class="tile"><div class="n">${bt.pooled_mean_age||'—'}</div><div class="l">Mean age</div></div></div>`;
+
+  html+=`<div class="card"><div class="card-h"><h3>Baseline characteristics</h3></div>
+    <div style="overflow:auto"><table class="t"><thead><tr><th>Study</th><th>Design</th><th>N</th><th>Intervention</th><th>Control</th><th>Age</th><th>Follow-up</th></tr></thead><tbody>
+    ${r.baseline_table.rows.map(x=>`<tr><td><b>${esc(x.study)}</b></td><td>${esc(x.design||'—')}</td><td>${x.total_n||'—'}</td>
+      <td>${x.intervention_n||'—'}</td><td>${x.control_n||'—'}</td><td>${x.mean_age||'—'}</td><td>${esc(x.follow_up||'—')}</td></tr>`).join('')}
+    <tr class="tot-row"><td>Total (${bt.studies})</td><td></td><td>${bt.total_n}</td><td>${bt.intervention_n}</td><td>${bt.control_n}</td><td>${bt.pooled_mean_age||'—'}</td><td></td></tr>
+    </tbody></table></div></div>`;
+
+  if(!r.analyses.length){out.innerHTML=html+`<div class="card"><div class="empty">${esc(r.note||'Nothing poolable yet.')}</div></div>`;return}
+
+  const gradeBadge=g=>{const m={high:'b-green',moderate:'b-blue',low:'b-amber',very_low:'b-red'};
+    return g?`<span class="badge ${m[g]||'b-gray'}">${titleCase(g)}</span>`:'—'};
+  html+=`<div class="card"><div class="card-h"><h3>Summary of findings</h3>
+      ${r.rob_framework?`<span class="desc">Risk of bias: ${esc(r.rob_framework)}</span>`:''}</div>
+    <div style="overflow:auto"><table class="t"><thead><tr><th>Outcome</th><th>Studies</th><th>Measure</th><th>Pooled effect (95% CI)</th><th>p</th><th>I²</th><th>GRADE</th></tr></thead><tbody>
+    ${r.analyses.map(a=>{const favors=a.pooled_effect<0;
+      return`<tr><td><b>${esc(a.outcome)}</b></td><td>${a.n_studies}</td><td>${a.effect_measure}</td>
+      <td><b style="color:${favors?'var(--green)':'var(--text)'}">${a.pooled_effect_display}</b> (${a.ci_display[0]}–${a.ci_display[1]})</td>
+      <td>${a.p_value<0.001?'<0.001':a.p_value.toFixed(3)}</td>
+      <td><span class="badge ${a.i_squared>60?'b-amber':'b-gray'}">${a.i_squared.toFixed(0)}%</span></td>
+      <td>${gradeBadge(a.grade&&a.grade.certainty)}</td></tr>`}).join('')}
+    </tbody></table></div>
+    <div class="card-b" style="border-top:1px solid var(--border);color:var(--faint);font-size:11.5px">
+      Model: ${esc((r.analyses[0]||{}).pooling_method||'random-effects')}. Certainty of evidence graded per outcome (GRADE).</div></div>`;
+
+  r.analyses.forEach(a=>{
+    const pi=a.prediction_interval?` · 95% PI ${a.prediction_interval[0]}–${a.prediction_interval[1]}`:'';
+    html+=`<div class="card"><div class="card-h"><h3>${esc(a.outcome)}</h3>
+      <span class="desc">${esc(a.pooling_method||'random-effects')} · ${a.effect_measure} ${a.pooled_effect_display} (${a.ci_display[0]}–${a.ci_display[1]}) · I²=${a.i_squared.toFixed(0)}%${pi}</span></div>
+      <div class="card-b"><div class="grid2">
+        ${a.forest_plot?`<div><label class="f">Forest plot</label><img class="plot-img" src="${fileUrl(a.forest_plot)}"></div>`:''}
+        ${a.funnel_plot?`<div><label class="f">Funnel plot</label><img class="plot-img" src="${fileUrl(a.funnel_plot)}"></div>`:''}
+      </div>
+      ${a.grade?`<div style="margin-top:12px;font-size:12px;color:var(--muted)"><b style="color:var(--text)">GRADE certainty: ${titleCase(a.grade.certainty)}</b> — ${esc(a.grade.summary||'')}</div>`:''}
+      </div></div>`;
+  });
+
+  const c=r.reproducible_code;
+  html+=`<div class="card"><div class="card-h"><div class="ibadge">${icon('M16 18l6-6-6-6M8 6l-6 6 6 6')}</div><h3>Reproducible code</h3><span class="desc">Verify every number independently</span></div>
+    <div class="card-b"><p style="color:var(--muted);font-size:13px;margin-bottom:14px">
+      Download the exact dataset and analysis scripts. The Python and R scripts reproduce these results with no dependency on this platform.</p>
+      <div class="codebox">
+        <a class="btn btn-ghost" href="${fileUrl(c.dataset_csv)}" download>${icon('M12 3v12m0 0l4-4m-4 4l-4-4M4 21h16')} analysis_data.csv</a>
+        <a class="btn btn-ghost" href="${fileUrl(c.r_script)}" download>${icon('M12 3v12m0 0l4-4m-4 4l-4-4M4 21h16')} reproduce_analysis.R</a>
+        <a class="btn btn-ghost" href="${fileUrl(c.python_script)}" download>${icon('M12 3v12m0 0l4-4m-4 4l-4-4M4 21h16')} reproduce_analysis.py</a>
+      </div>
+      <div style="margin-top:16px"><button class="btn btn-primary" onclick="go('report')">Generate manuscript →</button></div></div></div>`;
+  out.innerHTML=html;
+}
+
+/* Report */
+function md2html(md){
+  const lines=esc(md).split('\n');let out='';let inList=false;
+  const close=()=>{if(inList){out+='</ul>';inList=false}};
+  for(let ln of lines){
+    if(/^### /.test(ln)){close();out+=`<h4>${ln.slice(4)}</h4>`}
+    else if(/^## /.test(ln)){close();out+=`<h3 class="rh">${ln.slice(3)}</h3>`}
+    else if(/^# /.test(ln)){close();out+=`<h2>${ln.slice(2)}</h2>`}
+    else if(/^[-*] /.test(ln)){if(!inList){out+='<ul>';inList=true}out+=`<li>${inline(ln.slice(2))}</li>`}
+    else if(ln.trim()===''){close()}
+    else{close();out+=`<p>${inline(ln)}</p>`}
+  }
+  close();return out;
+  function inline(s){return s.replace(/\*\*(.+?)\*\*/g,'<strong>$1</strong>').replace(/\*(.+?)\*/g,'<em>$1</em>')}
+}
+async function renderReport(){
+  const v=document.getElementById('view');
+  v.innerHTML=stepper('report')+`
+    <div class="eyebrow">Step 5</div><div class="page-title">Manuscript</div>
+    <div class="page-sub">A publication-style Methods and Results section written from your real data — PICO, PRISMA flow, included studies, and pooled results.</div>
+    <div class="row" style="margin-bottom:18px">
+      <button class="btn btn-primary" onclick="genReport(this)">${icon('M12 20h9M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4z')} Generate Methods & Results</button>
+      ${S.report?`<button class="btn btn-ghost" onclick="copyReport()">${icon('M8 4v12a2 2 0 0 0 2 2h8M16 4h2a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H10a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h4z')} Copy markdown</button>
+      ${S.report.docx?`<a class="btn btn-ghost" href="${fileUrl(S.report.docx)}" download>${icon('M12 3v12m0 0l4-4m-4 4l-4-4M4 21h16')} Download .docx</a>`:''}`:''}
+    </div>
+    <div id="reportOut"></div>`;
+  if(S.report)paintReport();
+}
+async function genReport(btn){
+  busy(btn);const out=document.getElementById('reportOut');
+  out.innerHTML='<div class="empty"><span class="spin g"></span> Writing the manuscript from your data…</div>';
+  try{S.report=await api(`/analysis/${S.project.id}/report`,{method:'POST'});renderReport();toast('Manuscript generated','ok')}
+  catch(e){out.innerHTML=`<div class="card"><div class="empty">${esc(e.message)}</div></div>`;unbusy(btn)}
+}
+function paintReport(){
+  const r=S.report;const out=document.getElementById('reportOut');if(!out)return;
+  out.innerHTML=`
+    <div class="tiles" style="margin-bottom:18px">
+      <div class="tile accent"><div class="n">${r.n_studies}</div><div class="l">Included studies</div></div>
+      <div class="tile"><div class="n">${r.prisma.identified}</div><div class="l">Records identified</div></div>
+      <div class="tile"><div class="n">${r.prisma.excluded}</div><div class="l">Excluded (screening)</div></div>
+      <div class="tile"><div class="n">${r.n_outcomes}</div><div class="l">Pooled outcomes</div></div></div>
+    ${r.prisma_diagram?`<div class="card"><div class="card-h"><h3>PRISMA flow diagram</h3></div>
+      <div class="card-b"><img class="plot-img" style="max-width:520px;display:block;margin:0 auto" src="${fileUrl(r.prisma_diagram)}"></div></div>`:''}
+    <div class="card"><div class="card-b doc">${md2html(r.markdown)}</div></div>`;
+}
+function copyReport(){if(S.report){navigator.clipboard.writeText(S.report.markdown);toast('Markdown copied','ok')}}
+
+/* ---------- Auth ---------- */
+function authScreen(){
+  document.querySelector('.app').style.filter='blur(3px)';
+  modal('Sign in to MetaAnalysisLabs',`
+    <div id="authTabs" class="row" style="gap:8px;margin-bottom:16px">
+      <button class="btn btn-primary btn-sm" id="tabLogin" onclick="setAuthTab('login')">Sign in</button>
+      <button class="btn btn-ghost btn-sm" id="tabReg" onclick="setAuthTab('register')">Create account</button>
+    </div>
+    <div class="field" id="nameField" style="display:none"><label class="f">Name</label><input class="f" id="au-name" placeholder="Dr Jane Smith"></div>
+    <div class="field"><label class="f">Email</label><input class="f" id="au-email" type="email" placeholder="you@lab.io"></div>
+    <div class="field"><label class="f">Password</label><input class="f" id="au-pass" type="password" placeholder="••••••••"></div>
+    <button class="btn btn-primary" id="authSubmit" style="width:100%" onclick="doAuth(this)">Sign in</button>`);
+  // make this modal non-dismissable when auth is required
+  if(S.requireAuth){const ov=document.querySelector('.overlay');if(ov)ov.onclick=null;const x=document.querySelector('.modal-h .x');if(x)x.style.display='none'}
+  window._authMode='login';
+}
+function setAuthTab(mode){
+  window._authMode=mode;
+  document.getElementById('tabLogin').className='btn btn-sm '+(mode==='login'?'btn-primary':'btn-ghost');
+  document.getElementById('tabReg').className='btn btn-sm '+(mode==='register'?'btn-primary':'btn-ghost');
+  document.getElementById('nameField').style.display=mode==='register'?'block':'none';
+  document.getElementById('authSubmit').textContent=mode==='register'?'Create account':'Sign in';
+}
+async function doAuth(btn){
+  const mode=window._authMode||'login';
+  const body={email:document.getElementById('au-email').value.trim(),password:document.getElementById('au-pass').value};
+  if(mode==='register')body.name=document.getElementById('au-name').value.trim();
+  if(!body.email||body.password.length<(mode==='register'?8:1)){toast(mode==='register'?'Password must be 8+ characters':'Enter email and password');return}
+  busy(btn);
+  try{const r=await api('/auth/'+mode,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
+    S.token=r.access_token;S.user=r.user;localStorage.setItem('mal_token',S.token);
+    document.querySelector('.app').style.filter='';closeModal();renderUser();toast('Welcome, '+r.user.name,'ok');go('projects')}
+  catch(e){toast(e.message,'err');unbusy(btn)}
+}
+function logout(){S.token=null;S.user=null;S.project=null;localStorage.removeItem('mal_token');renderUser();renderNav();
+  if(S.requireAuth)authScreen();else go('projects')}
+function renderUser(){
+  const foot=document.querySelector('.sidebar-foot');
+  if(S.user){foot.innerHTML=`<div style="display:flex;align-items:center;gap:8px">
+    <div style="flex:1;min-width:0"><div style="color:var(--text);font-weight:600;font-size:12px;text-transform:none;letter-spacing:0;overflow:hidden;text-overflow:ellipsis">${esc(S.user.name)}</div>
+    <div style="font-size:10px;text-transform:none;letter-spacing:0;overflow:hidden;text-overflow:ellipsis">${esc(S.user.email)}</div></div>
+    <button class="icon-btn" title="Sign out" onclick="logout()" style="color:var(--faint)">${icon('M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4M16 17l5-5-5-5M21 12H9')}</button></div>`;}
+  else{foot.innerHTML=S.requireAuth?'':`<button class="nav-item" style="padding:8px 10px" onclick="authScreen()">${icon('M15 3h4a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2h-4M10 17l5-5-5-5M15 12H3')}<span>Sign in</span></button>`;}
+}
+async function authGate(){
+  try{const cfg=await api('/auth/config');S.requireAuth=!!cfg.require_auth}catch{}
+  if(S.token){try{S.user=await api('/auth/me')}catch{S.token=null;localStorage.removeItem('mal_token')}}
+  renderUser();
+  if(S.requireAuth&&!S.user){renderNav();authScreen();return false}
+  return true;
+}
+
+/* ---------- boot ---------- */
+(async function(){
+  const ok=await authGate();
+  renderNav();
+  if(ok)go('projects');
+})();
+</script>
 </body>
 </html>

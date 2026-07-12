@@ -1,0 +1,124 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Extraction viewer</title>
+  <style>
+    :root { --bg:#f8fafc; --card:#fff; --border:#e2e8f0; --text:#0f172a; --muted:#64748b;
+            --accent:#4f46e5; --green:#16a34a; --amber:#b45309; --red:#dc2626; }
+    * { box-sizing:border-box; }
+    body { margin:0; font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;
+           background:var(--bg); color:var(--text); }
+    header { background:var(--accent); color:#fff; padding:12px 20px; display:flex;
+             align-items:center; gap:16px; }
+    header h1 { font-size:16px; font-weight:600; margin:0; }
+    header .meta { font-size:13px; opacity:.9; }
+    header input { margin-left:auto; padding:6px 10px; border:none; border-radius:6px; width:90px; }
+    header button { padding:6px 12px; border:none; border-radius:6px; background:#fff;
+                    color:var(--accent); font-weight:600; cursor:pointer; }
+    .wrap { display:grid; grid-template-columns:1fr 1fr; gap:16px; padding:16px; height:calc(100vh - 54px); }
+    .pane { background:var(--card); border:1px solid var(--border); border-radius:10px;
+            overflow:hidden; display:flex; flex-direction:column; }
+    .pane h2 { font-size:13px; text-transform:uppercase; letter-spacing:.04em; color:var(--muted);
+               margin:0; padding:12px 16px; border-bottom:1px solid var(--border); }
+    .pane .body { overflow:auto; flex:1; }
+    embed, iframe { width:100%; height:100%; border:0; }
+    .study-summary { padding:12px 16px; font-size:13px; color:var(--muted); border-bottom:1px solid var(--border); }
+    .study-summary b { color:var(--text); }
+    .outcome { padding:14px 16px; border-bottom:1px solid var(--border); cursor:pointer; }
+    .outcome:hover { background:#f1f5f9; }
+    .outcome .oname { font-weight:600; font-size:14px; }
+    .outcome .tp { display:inline-block; font-size:11px; background:#eef2ff; color:var(--accent);
+                   padding:2px 8px; border-radius:10px; margin-left:6px; }
+    .outcome .nums { font-size:13px; margin-top:6px; font-variant-numeric:tabular-nums; }
+    .outcome .arm { display:inline-block; margin-right:16px; }
+    .badge { font-size:11px; padding:2px 7px; border-radius:10px; margin-left:6px; }
+    .badge.derived { background:#fef3c7; color:var(--amber); }
+    .prov { margin-top:8px; font-size:12px; color:var(--muted); }
+    .prov .loc { color:var(--accent); font-weight:600; }
+    .prov .quote { display:block; margin-top:4px; padding:6px 10px; background:#f8fafc;
+                   border-left:3px solid var(--accent); border-radius:4px; font-style:italic; color:var(--text); }
+    .empty { padding:24px 16px; color:var(--muted); font-size:14px; }
+    .hint { padding:8px 16px; font-size:12px; color:var(--muted); }
+  </style>
+</head>
+<body>
+  <header>
+    <h1>Extraction viewer</h1>
+    <span class="meta" id="studyMeta">no study loaded</span>
+    <input id="studyId" type="number" placeholder="study id" />
+    <button onclick="load()">Load</button>
+  </header>
+  <div class="wrap">
+    <div class="pane">
+      <h2>Source PDF</h2>
+      <div class="body" id="pdfPane"><div class="empty">Enter a study id and click Load.</div></div>
+    </div>
+    <div class="pane">
+      <h2>Extracted data &amp; provenance</h2>
+      <div class="hint">Each number shows where it came from (table / results / figure) with the verbatim quote. Click an outcome to jump the PDF search.</div>
+      <div class="study-summary" id="summary"></div>
+      <div class="body" id="outcomes"><div class="empty">—</div></div>
+    </div>
+  </div>
+
+  <script>
+    const qs = new URLSearchParams(location.search);
+    function fmtArm(e,t){ return (e!=null&&t!=null) ? `${e}/${t}` : (t!=null?`—/${t}`:'—'); }
+    function fmtCont(m,sd){ return (m!=null) ? `${m}${sd!=null?' ± '+sd:''}` : '—'; }
+
+    async function load() {
+      const id = document.getElementById('studyId').value || qs.get('study_id');
+      if (!id) return;
+      document.getElementById('studyId').value = id;
+      // PDF
+      document.getElementById('pdfPane').innerHTML =
+        `<object data="/api/studies/study/${id}/pdf" type="application/pdf" width="100%" height="100%">`+
+        `<div class="empty">PDF preview not supported in this browser. `+
+        `<a href="/api/studies/study/${id}/pdf" target="_blank">Open the PDF in a new tab</a>.</div></object>`;
+      // Data
+      const r = await fetch(`/api/studies/study/${id}/extraction-view`);
+      if (!r.ok) { document.getElementById('outcomes').innerHTML = '<div class="empty">Study not found.</div>'; return; }
+      const d = await r.json();
+      const s = d.study;
+      document.getElementById('studyMeta').textContent =
+        `${s.first_author||'?'} ${s.year||''} · ${s.journal||''}`;
+      document.getElementById('summary').innerHTML =
+        `<b>Design:</b> ${s.study_design||'—'} &nbsp; <b>N:</b> ${s.total_n||'—'} `+
+        `(int ${s.intervention_n||'—'} / ctrl ${s.control_n||'—'}) &nbsp; `+
+        `<b>Intervention:</b> ${s.intervention_name||'—'}`;
+      const box = document.getElementById('outcomes');
+      if (!d.outcomes.length) { box.innerHTML = '<div class="empty">No outcomes extracted yet.</div>'; return; }
+      box.innerHTML = d.outcomes.map(o => {
+        let nums;
+        if (o.result_type === 'binary')
+          nums = `<span class="arm"><b>Intervention:</b> ${fmtArm(o.intervention_events,o.intervention_total)}</span>`+
+                 `<span class="arm"><b>Control:</b> ${fmtArm(o.control_events,o.control_total)}</span>`+
+                 (o.odds_ratio?`<span class="arm"><b>OR:</b> ${o.odds_ratio}</span>`:'');
+        else if (o.result_type === 'continuous')
+          nums = `<span class="arm"><b>Intervention:</b> ${fmtCont(o.intervention_mean,o.intervention_sd)}</span>`+
+                 `<span class="arm"><b>Control:</b> ${fmtCont(o.control_mean,o.control_sd)}</span>`;
+        else
+          nums = `<span class="arm"><b>HR:</b> ${o.hazard_ratio||'—'}</span>`;
+        const derived = o.events_derived ? '<span class="badge derived">events derived from %</span>' : '';
+        const prov = o.source_location || o.source_quote ? `<div class="prov">
+              <span class="loc">${o.source_type||'source'}${o.source_location?' · '+o.source_location:''}</span>
+              ${o.source_quote?`<span class="quote">“${o.source_quote}”</span>`:''}</div>` : '';
+        const q = (o.source_quote||o.name_standardized||'').slice(0,40);
+        return `<div class="outcome" onclick="jump('${encodeURIComponent(q)}',${document.getElementById('studyId').value})">
+            <div class="oname">${o.name_standardized||o.name}<span class="tp">${o.timepoint||'—'}</span>${derived}</div>
+            <div class="nums">${nums}${o.p_value!=null?` <span class="arm"><b>p:</b> ${o.p_value}</span>`:''}</div>
+            ${prov}</div>`;
+      }).join('');
+    }
+    // Re-point the PDF embed with a text fragment so the browser highlights the quote.
+    function jump(frag, id){
+      document.getElementById('pdfPane').innerHTML =
+        `<object data="/api/studies/study/${id}/pdf#search=${frag}" type="application/pdf" width="100%" height="100%">`+
+        `<div class="empty"><a href="/api/studies/study/${id}/pdf" target="_blank">Open the PDF in a new tab</a>.</div></object>`;
+    }
+    if (qs.get('study_id')) load();
+  </script>
+</body>
+</html>

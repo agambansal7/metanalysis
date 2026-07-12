@@ -7,7 +7,8 @@ from typing import List
 from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.orm import Session
 
-from app.models.database import Project, get_db
+from app.dependencies import get_current_user
+from app.models.database import Job, Project, UsageEvent, User, get_db
 from app.models.schemas import (
     ProjectCreate,
     ProjectResponse,
@@ -22,10 +23,17 @@ from app.services.question_validator import QuestionValidatorService
 router = APIRouter()
 
 
+def _owned(query, project, user):
+    """Enforce ownership when a user is authenticated (and the project has an owner)."""
+    if user and project.owner_id and project.owner_id != user.id:
+        raise HTTPException(status_code=404, detail="Project not found")
+
+
 @router.post("/", response_model=ProjectResponse)
 async def create_project(
     project: ProjectCreate,
     db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
 ):
     """
     Create a new systematic review project.
@@ -36,6 +44,7 @@ async def create_project(
             - "systematic_review": May include reviews as evidence sources
     """
     db_project = Project(
+        owner_id=user.id if user else None,
         name=project.name,
         research_question=project.research_question,
         description=project.description,
@@ -57,9 +66,13 @@ async def list_projects(
     skip: int = 0,
     limit: int = 100,
     db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
 ):
-    """List all projects."""
-    projects = db.query(Project).offset(skip).limit(limit).all()
+    """List projects. When authenticated, returns only the user's projects."""
+    q = db.query(Project)
+    if user:
+        q = q.filter((Project.owner_id == user.id) | (Project.owner_id.is_(None)))
+    projects = q.offset(skip).limit(limit).all()
     return projects
 
 
@@ -67,11 +80,13 @@ async def list_projects(
 async def get_project(
     project_id: int,
     db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
 ):
     """Get a specific project by ID."""
     project = db.query(Project).filter(Project.id == project_id).first()
     if not project:
         raise HTTPException(status_code=404, detail="Project not found")
+    _owned(db, project, user)
     return project
 
 
@@ -100,16 +115,41 @@ async def update_project(
 async def delete_project(
     project_id: int,
     db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
 ):
     """Delete a project and all associated data."""
     project = db.query(Project).filter(Project.id == project_id).first()
     if not project:
         raise HTTPException(status_code=404, detail="Project not found")
+    _owned(db, project, user)
 
     db.delete(project)
     db.commit()
 
     return {"message": "Project deleted successfully"}
+
+
+@router.get("/{project_id}/usage")
+async def get_project_usage(project_id: int, db: Session = Depends(get_db)):
+    """Token usage and estimated cost for the project, broken down by stage."""
+    from app.utils.usage import summarize
+    events = db.query(UsageEvent).filter(UsageEvent.project_id == project_id).all()
+    summary = summarize(events)
+    summary["project_id"] = project_id
+    summary["events"] = len(events)
+    return summary
+
+
+@router.get("/{project_id}/jobs")
+async def get_project_jobs(project_id: int, db: Session = Depends(get_db)):
+    """Durable background jobs for the project (screening, analysis, benchmarks)."""
+    jobs = db.query(Job).filter(Job.project_id == project_id).order_by(Job.id.desc()).limit(20).all()
+    return [{
+        "id": j.id, "kind": j.kind, "status": j.status,
+        "progress": j.progress, "total": j.total,
+        "error": j.error, "result": j.result,
+        "created_at": j.created_at, "updated_at": j.updated_at,
+    } for j in jobs]
 
 
 @router.post("/{project_id}/generate-criteria")

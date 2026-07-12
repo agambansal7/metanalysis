@@ -21,6 +21,10 @@ from app.services.cochrane_client import CochraneClient
 from app.services.embedding_service import EmbeddingService
 from app.services.pubmed_client import PubMedClient
 from app.services.search_strategy import SearchStrategyGenerator
+from app.dependencies import (
+    assert_owns_project, get_current_user,
+    project_access, article_access, study_access, outcome_access,
+)
 from app.services.enhanced_search import (
     EnhancedSearchService,
     SearchFilters,
@@ -40,7 +44,7 @@ async def generate_search_strategy(
     return strategy
 
 
-@router.post("/strategy/{project_id}", response_model=SearchStrategyResponse)
+@router.post("/strategy/{project_id}", response_model=SearchStrategyResponse, dependencies=[Depends(project_access)])
 async def generate_and_save_strategy(
     project_id: int,
     db: Session = Depends(get_db),
@@ -66,6 +70,7 @@ async def execute_search(
     request: ExecuteSearchRequest,
     background_tasks: BackgroundTasks,
     db: Session = Depends(get_db),
+    user=Depends(get_current_user),
 ):
     """
     Execute literature search in PubMed and/or Cochrane.
@@ -73,9 +78,7 @@ async def execute_search(
     This initiates the search and returns immediately.
     Use GET /search/{project_id}/articles to retrieve results.
     """
-    project = db.query(Project).filter(Project.id == request.project_id).first()
-    if not project:
-        raise HTTPException(status_code=404, detail="Project not found")
+    project = assert_owns_project(db, request.project_id, user)
 
     # Generate strategy if no query provided
     if not request.query:
@@ -96,7 +99,8 @@ async def execute_search(
 
     if request.database in ["pubmed", "both"]:
         pubmed_result = await _execute_pubmed_search(
-            project, pubmed_query, request.max_results, db
+            project, pubmed_query, request.max_results, db,
+            date_from=request.date_from, date_to=request.date_to,
         )
         results["searches"].append(pubmed_result)
 
@@ -125,12 +129,14 @@ async def _execute_pubmed_search(
     query: str,
     max_results: int,
     db: Session,
+    date_from: str = None,
+    date_to: str = None,
 ) -> dict:
-    """Execute PubMed search and store results."""
+    """Execute PubMed search and store results (optionally within a publication-date range)."""
     client = PubMedClient()
 
     # Search and fetch articles
-    articles = await client.search_and_fetch(query, max_results)
+    articles = await client.search_and_fetch(query, max_results, date_from=date_from, date_to=date_to)
 
     # Create search record
     search = Search(
@@ -283,7 +289,7 @@ async def _generate_embeddings_for_project(
         db.close()
 
 
-@router.get("/{project_id}/searches", response_model=List[SearchResponse])
+@router.get("/{project_id}/searches", response_model=List[SearchResponse], dependencies=[Depends(project_access)])
 async def get_project_searches(
     project_id: int,
     db: Session = Depends(get_db),
@@ -293,7 +299,7 @@ async def get_project_searches(
     return searches
 
 
-@router.get("/{project_id}/articles", response_model=List[ArticleResponse])
+@router.get("/{project_id}/articles", response_model=List[ArticleResponse], dependencies=[Depends(project_access)])
 async def get_project_articles(
     project_id: int,
     skip: int = 0,
@@ -328,7 +334,7 @@ async def get_project_articles(
     return articles
 
 
-@router.post("/{project_id}/detect-duplicates")
+@router.post("/{project_id}/detect-duplicates", dependencies=[Depends(project_access)])
 async def detect_duplicates(
     project_id: int,
     threshold: float = 0.95,
@@ -384,6 +390,7 @@ async def execute_enhanced_search(
     request: EnhancedSearchRequest,
     background_tasks: BackgroundTasks,
     db: Session = Depends(get_db),
+    user=Depends(get_current_user),
 ):
     """
     Execute enhanced multi-database search with filters.
@@ -395,9 +402,7 @@ async def execute_enhanced_search(
     - Language filters
     - Automatic deduplication
     """
-    project = db.query(Project).filter(Project.id == request.project_id).first()
-    if not project:
-        raise HTTPException(status_code=404, detail="Project not found")
+    project = assert_owns_project(db, request.project_id, user)
 
     # Generate strategy if no query provided
     if not request.query:
@@ -561,7 +566,7 @@ async def _run_enhanced_deduplication(
     }
 
 
-@router.post("/{project_id}/advanced-deduplication", response_model=DeduplicationResult)
+@router.post("/{project_id}/advanced-deduplication", response_model=DeduplicationResult, dependencies=[Depends(project_access)])
 async def run_advanced_deduplication(
     project_id: int,
     title_threshold: float = 0.90,

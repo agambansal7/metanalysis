@@ -8,6 +8,7 @@ import logging
 from typing import Any, Dict, List, Optional
 
 from anthropic import Anthropic
+from app.utils.claude_response import get_response_text
 
 from app.config import get_settings
 
@@ -103,7 +104,7 @@ Return ONLY valid JSON:
                 ],
             )
 
-            result_text = response.content[0].text
+            result_text = get_response_text(response)
 
             # Extract JSON from response
             if "```json" in result_text:
@@ -255,7 +256,7 @@ Return ONLY valid JSON:
                 ],
             )
 
-            result_text = response.content[0].text
+            result_text = get_response_text(response)
 
             if "```json" in result_text:
                 result_text = result_text.split("```json")[1].split("```")[0]

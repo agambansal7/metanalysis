@@ -24,7 +24,7 @@ class TestSearchStrategyGenerator:
     async def test_generate_strategy_returns_required_fields(self, generator):
         """Test that generated strategy contains all required fields."""
         mock_response = MagicMock()
-        mock_response.content = [MagicMock(text='''
+        mock_response.content = [MagicMock(type='text', text='''
         {
             "pico": {
                 "population": "Adults with heart failure",
@@ -61,7 +61,7 @@ class TestSearchStrategyGenerator:
     async def test_generate_strategy_extracts_pico(self, generator):
         """Test PICO extraction from research question."""
         mock_response = MagicMock()
-        mock_response.content = [MagicMock(text='''
+        mock_response.content = [MagicMock(type='text', text='''
         {
             "pico": {
                 "population": "Patients with type 2 diabetes",

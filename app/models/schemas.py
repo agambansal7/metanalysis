@@ -116,7 +116,13 @@ class ExecuteSearchRequest(BaseModel):
     project_id: int
     database: str = Field(..., pattern="^(pubmed|cochrane|both)$")
     query: Optional[str] = None  # If not provided, use generated strategy
-    max_results: int = Field(default=1000, ge=1, le=10000)
+    # Default to PubMed's ceiling so the COMPLETE result set is fetched unless the caller
+    # deliberately narrows it. Capping below the true hit count silently drops eligible
+    # studies (and PubMed returns most-recent first, so the dropped ones skew older).
+    max_results: int = Field(default=10000, ge=1, le=10000)
+    # Optional publication-date range (YYYY/MM/DD or YYYY). Restricts the search window.
+    date_from: Optional[str] = None
+    date_to: Optional[str] = None
 
 
 # ============== Article Schemas ==============
@@ -208,6 +214,10 @@ class ScreeningResponse(BaseModel):
     ai_study_type: Optional[str]
     ai_relevant_criteria: Optional[List[str]]
     ai_red_flags: Optional[List[str]]
+    ai_exclusion_reason: Optional[str] = None
+    ai_model: Optional[str] = None
+    has_abstract: Optional[bool] = None
+    screening_error: Optional[bool] = None
     user_decision: Optional[str]
     user_notes: Optional[str]
     final_decision: Optional[str]
@@ -226,6 +236,87 @@ class BatchScreenRequest(BaseModel):
     exclusion_criteria: Optional[List[str]] = None
     research_question: Optional[str] = None
     batch_size: int = Field(default=10, ge=1, le=50)
+
+
+class SeedCheckRequest(BaseModel):
+    """Known-eligible ('seed') articles to validate search + screening recall against."""
+
+    pmids: List[str] = Field(..., min_length=1)
+
+
+class FullTextDecisionUpdate(BaseModel):
+    """Human override at the full-text screening stage."""
+
+    user_decision: str = Field(..., pattern="^(include|exclude)$")
+    notes: Optional[str] = None
+
+
+class ReviewerDecisionRequest(BaseModel):
+    """One independent human reviewer's screening decision for an article."""
+
+    article_id: int
+    reviewer: str = Field(..., min_length=1)
+    decision: str = Field(..., pattern="^(include|exclude)$")
+    notes: Optional[str] = None
+
+
+class KappaRequest(BaseModel):
+    """Compute inter-rater agreement between two reviewers."""
+
+    reviewer_a: str
+    reviewer_b: str
+
+
+class ManualArticleRequest(BaseModel):
+    """Manually add an article to a project (by PMID, or by supplying metadata)."""
+
+    pmid: Optional[str] = None
+    # Manual metadata (used when pmid is not supplied)
+    title: Optional[str] = None
+    abstract: Optional[str] = None
+    authors: Optional[List[str]] = None
+    journal: Optional[str] = None
+    year: Optional[int] = None
+    doi: Optional[str] = None
+    # If true, mark this article include at title/abstract stage right away.
+    mark_included: bool = True
+
+
+class ExcludeAuditRequest(BaseModel):
+    """Sample-based audit of excluded articles to estimate the false-exclusion rate."""
+
+    sample_size: int = Field(default=50, ge=5, le=500)
+
+
+class ConfirmInclusionRequest(BaseModel):
+    """Confirm the FINAL set of articles to include in the analysis (extraction gate)."""
+
+    article_ids: List[int] = Field(..., min_length=1)
+
+
+class PublishedOutcome(BaseModel):
+    name: str
+    effect: float
+    ci_lower: Optional[float] = None
+    ci_upper: Optional[float] = None
+
+
+class ValidateRequest(BaseModel):
+    """Validate a run against a known-answer gold standard."""
+
+    gold_pmids: List[str] = Field(..., min_length=1)
+    published_outcomes: Optional[List[PublishedOutcome]] = None
+
+
+class BenchmarkRequest(BaseModel):
+    """Run a published review end-to-end and measure agreement against its known includes."""
+
+    name: str
+    research_question: str = Field(..., min_length=10)
+    inclusion_criteria: Optional[List[str]] = None
+    exclusion_criteria: Optional[List[str]] = None
+    gold_included_pmids: List[str] = Field(..., min_length=1)
+    max_results: int = Field(default=2000, ge=1, le=10000)
 
 
 # ============== Study Schemas ==============

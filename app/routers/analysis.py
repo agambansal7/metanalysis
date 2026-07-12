@@ -7,12 +7,12 @@ import logging
 from pathlib import Path
 from typing import List, Optional
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException
 from fastapi.responses import HTMLResponse
 from sqlalchemy.orm import Session
 
 from app.config import get_settings
-from app.models.database import Analysis, Outcome, Project, Study, get_db
+from app.models.database import Analysis, Article, Outcome, Project, Screening, Search, Study, get_db
 from app.models.schemas import (
     AnalysisCreate,
     AnalysisResponse,
@@ -22,6 +22,8 @@ from app.models.schemas import (
     OutlierDetectionResponse,
     InteractivePlotRequest,
     InteractivePlotResponse,
+    ValidateRequest,
+    BenchmarkRequest,
 )
 from app.services.meta_analyzer import MetaAnalyzer
 from app.utils.visualizations import create_forest_plot, create_funnel_plot
@@ -31,6 +33,7 @@ from app.utils.advanced_statistics import (
     MultiArmTrialHandler,
     apply_continuity_correction,
 )
+from app.dependencies import project_access, article_access, study_access, outcome_access
 from app.utils.interactive_plots import (
     create_interactive_forest_plot,
     create_contour_enhanced_funnel_plot,
@@ -42,6 +45,241 @@ from app.utils.interactive_plots import (
 logger = logging.getLogger(__name__)
 
 router = APIRouter()
+
+
+@router.post("/{project_id}/report", dependencies=[Depends(project_access)])
+async def generate_report(project_id: int, db: Session = Depends(get_db)):
+    """
+    Generate a publication-style Methods and Results section from the project's real data:
+    PICO, search strategy, PRISMA flow counts, confirmed included studies, and the
+    random-effects meta-analysis results.
+    """
+    from app.services.analysis_orchestrator import AnalysisOrchestrator
+    from app.services.report_writer import write_methods_results
+
+    project = db.query(Project).filter(Project.id == project_id).first()
+    if not project:
+        raise HTTPException(status_code=404, detail="Project not found")
+
+    # Confirmed studies with outcomes.
+    confirmed_ids = {
+        s.article_id for s in db.query(Screening).join(Article, Screening.article_id == Article.id)
+        .filter(Article.project_id == project_id, Screening.confirmed_for_analysis == True).all()  # noqa: E712
+    }
+    studies = [s for s in db.query(Study).filter(Study.project_id == project_id).all()
+               if (s.article_id in confirmed_ids or not confirmed_ids) and s.outcomes]
+    if not studies:
+        raise HTTPException(status_code=400, detail="No confirmed studies with extracted outcomes to report on.")
+
+    settings = get_settings()
+    output_dir = settings.output_dir / str(project_id) / "complete_analysis"
+    analysis = AnalysisOrchestrator().run_complete(project, studies, output_dir)
+
+    # PRISMA counts from screening.
+    articles = db.query(Article).filter(Article.project_id == project_id).all()
+    screenings = db.query(Screening).join(Article).filter(Article.project_id == project_id).all()
+    excl_reasons = {}
+    for s in screenings:
+        if s.ai_decision == "exclude" and s.ai_exclusion_reason:
+            excl_reasons[s.ai_exclusion_reason] = excl_reasons.get(s.ai_exclusion_reason, 0) + 1
+    prisma = {
+        "identified": len(articles),
+        "duplicates": sum(1 for a in articles if a.is_duplicate),
+        "screened": len(screenings),
+        "excluded": sum(1 for s in screenings if s.ai_decision == "exclude"),
+        "exclusion_reasons": excl_reasons,
+        "included": len(studies),
+    }
+    search_row = db.query(Search).filter(Search.project_id == project_id).order_by(Search.id.desc()).first()
+    search = {
+        "databases": "PubMed",
+        "query": search_row.query if search_row else "",
+        "total_identified": search_row.total_results if search_row else len(articles),
+    }
+
+    from app.services.report_writer import write_methods_results, build_docx
+    from app.utils.visualizations import create_prisma_diagram
+
+    report = await write_methods_results(project, analysis, prisma, search)
+
+    # PRISMA flow diagram.
+    prisma_png = None
+    try:
+        prisma_png = str(output_dir / "prisma_flow.png")
+        create_prisma_diagram({
+            "total_identified": prisma["identified"], "duplicates_removed": prisma["duplicates"],
+            "screened": prisma["screened"], "excluded_screening": prisma["excluded"],
+            "excluded_reasons": excl_reasons, "included": prisma["included"],
+        }, prisma_png)
+    except Exception as e:
+        logger.warning(f"PRISMA diagram failed: {e}"); prisma_png = None
+
+    # Assemble figures and build a DOCX manuscript.
+    figures = []
+    if prisma_png:
+        figures.append(("Figure 1. PRISMA flow diagram", prisma_png))
+    for i, a in enumerate(analysis["analyses"], start=2):
+        if a.get("forest_plot"):
+            figures.append((f"Figure {i}. Forest plot — {a['outcome']}", a["forest_plot"]))
+    if analysis.get("rob_plot"):
+        figures.append(("Risk of bias", analysis["rob_plot"]))
+    docx_path = None
+    try:
+        docx_path = str(output_dir / "manuscript.docx")
+        build_docx(report["markdown"], docx_path, figures=figures)
+    except Exception as e:
+        logger.warning(f"DOCX build failed: {e}"); docx_path = None
+
+    return {
+        "project_id": project_id,
+        "prisma": prisma,
+        "prisma_diagram": prisma_png,
+        "rob_plot": analysis.get("rob_plot"),
+        "rob_framework": analysis.get("rob_framework"),
+        "docx": docx_path,
+        "grade": [{"outcome": a["outcome"], "certainty": (a.get("grade") or {}).get("certainty")}
+                  for a in analysis["analyses"]],
+        "n_studies": len(studies),
+        "n_outcomes": len(analysis["analyses"]),
+        **report,
+    }
+
+
+@router.post("/{project_id}/validate", dependencies=[Depends(project_access)])
+async def validate_run(project_id: int, request: ValidateRequest, db: Session = Depends(get_db)):
+    """
+    Validate this run against a known-answer gold standard: how much of the gold-standard
+    included set the search retrieved and screening kept (recall), the precision of the
+    AI includes, and — if published pooled estimates are supplied — how closely the
+    computed estimates agree with them.
+    """
+    from app.services.validation import screening_agreement, pooled_agreement
+
+    project = db.query(Project).filter(Project.id == project_id).first()
+    if not project:
+        raise HTTPException(status_code=404, detail="Project not found")
+
+    result = {"project_id": project_id,
+              "screening": screening_agreement(project_id, request.gold_pmids, db)}
+
+    if request.published_outcomes:
+        from app.services.analysis_orchestrator import AnalysisOrchestrator
+        confirmed = {s.article_id for s in db.query(Screening).join(
+            Article, Screening.article_id == Article.id).filter(
+            Article.project_id == project_id, Screening.confirmed_for_analysis == True).all()}  # noqa: E712
+        studies = [s for s in db.query(Study).filter(Study.project_id == project_id).all()
+                   if (s.article_id in confirmed or not confirmed) and s.outcomes]
+        comparisons = []
+        if studies:
+            settings = get_settings()
+            analysis = AnalysisOrchestrator().run_complete(
+                project, studies, settings.output_dir / str(project_id) / "complete_analysis")
+            for pub in request.published_outcomes:
+                match = next((a for a in analysis["analyses"]
+                              if pub.name.lower() in a["outcome"].lower()), None)
+                if match:
+                    import math
+                    ratio = match["effect_measure"] in ("OR", "RR", "HR")
+                    obs = {"effect": math.exp(match["pooled_effect"]) if ratio else match["pooled_effect"],
+                           "ci_lower": match["ci_display"][0], "ci_upper": match["ci_display"][1]}
+                    comparisons.append({
+                        "outcome": match["outcome"],
+                        "agreement": pooled_agreement(
+                            obs, {"effect": pub.effect, "ci_lower": pub.ci_lower, "ci_upper": pub.ci_upper}),
+                    })
+        result["pooled_agreement"] = comparisons
+    return result
+
+
+@router.post("/benchmark")
+async def run_benchmark(request: BenchmarkRequest, background_tasks: BackgroundTasks,
+                        db: Session = Depends(get_db)):
+    """
+    Run a published review END-TO-END (search + screening) and measure screening recall
+    against its known included PMIDs. Runs in the background; poll the returned project's
+    screening status, then call /validate with the same gold PMIDs for the full report.
+    """
+    from app.services.validation import run_benchmark_spec
+
+    async def _run():
+        from app.models.database import get_session_local
+        s = get_session_local()()
+        try:
+            res = await run_benchmark_spec(request.model_dump(), s)
+            logger.info(f"Benchmark '{request.name}' complete: {res['agreement']}")
+        except Exception as e:
+            logger.error(f"Benchmark failed: {e}")
+        finally:
+            s.close()
+
+    background_tasks.add_task(_run)
+    return {"message": "Benchmark started in the background",
+            "gold_pmids": request.gold_pmids,
+            "note": "Poll screening status of the new [BENCHMARK] project, then POST /validate with these gold PMIDs."}
+
+
+@router.get("/{project_id}/file/{filename}", dependencies=[Depends(project_access)])
+async def get_analysis_file(project_id: int, filename: str):
+    """Serve a generated analysis artefact (forest/funnel PNG, CSV, or R/Python script)."""
+    from fastapi.responses import FileResponse
+    import os
+    settings = get_settings()
+    safe = os.path.basename(filename)
+    path = settings.output_dir / str(project_id) / "complete_analysis" / safe
+    if not path.exists():
+        raise HTTPException(status_code=404, detail="File not found")
+    media = ("image/png" if safe.endswith(".png")
+             else "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+             if safe.endswith(".docx") else "text/plain")
+    return FileResponse(str(path), media_type=media, filename=safe)
+
+
+@router.post("/{project_id}/complete", dependencies=[Depends(project_access)])
+async def run_complete_analysis(project_id: int, db: Session = Depends(get_db)):
+    """
+    Run the FULL statistical analysis for a project's confirmed studies:
+      - baseline characteristics table (cumulative Table 1)
+      - a random-effects meta-analysis for every poolable outcome (>=2 studies), with
+        forest + funnel plots and heterogeneity / small-study-effect statistics
+      - per-outcome study tables + a summary-of-findings table
+      - reproducible artefacts: dataset CSV + standalone R (metafor) and Python scripts
+
+    Only studies confirmed for analysis are included (the extraction gate).
+    """
+    from app.services.analysis_orchestrator import AnalysisOrchestrator
+
+    project = db.query(Project).filter(Project.id == project_id).first()
+    if not project:
+        raise HTTPException(status_code=404, detail="Project not found")
+
+    # Confirmed studies only.
+    confirmed_article_ids = {
+        s.article_id for s in db.query(Screening).join(
+            Article, Screening.article_id == Article.id
+        ).filter(Article.project_id == project_id, Screening.confirmed_for_analysis == True).all()  # noqa: E712
+    }
+    studies = [
+        s for s in db.query(Study).filter(Study.project_id == project_id).all()
+        if s.article_id in confirmed_article_ids or not confirmed_article_ids
+    ]
+    studies = [s for s in studies if s.outcomes]  # need extracted outcomes
+    if len(studies) < 1:
+        raise HTTPException(
+            status_code=400,
+            detail="No confirmed studies with extracted outcomes. Confirm inclusion and "
+                   "extract data first.",
+        )
+
+    settings = get_settings()
+    output_dir = settings.output_dir / str(project_id) / "complete_analysis"
+    result = AnalysisOrchestrator().run_complete(project, studies, output_dir)
+
+    if not result["analyses"]:
+        result["note"] = (
+            "No outcome had >=2 studies sharing a standardized name, so nothing could be "
+            "pooled. Confirm/extract more studies, or harmonize outcome names."
+        )
+    return result
 
 
 @router.post("/", response_model=AnalysisResponse)
@@ -193,7 +431,7 @@ async def run_meta_analysis(
     return db_analysis
 
 
-@router.get("/{project_id}", response_model=List[AnalysisResponse])
+@router.get("/{project_id}", response_model=List[AnalysisResponse], dependencies=[Depends(project_access)])
 async def list_analyses(
     project_id: int,
     db: Session = Depends(get_db),
@@ -233,7 +471,7 @@ async def delete_analysis(
     return {"message": "Analysis deleted"}
 
 
-@router.post("/{project_id}/subgroup")
+@router.post("/{project_id}/subgroup", dependencies=[Depends(project_access)])
 async def run_subgroup_analysis(
     project_id: int,
     outcome_name: str,
@@ -320,7 +558,7 @@ async def run_subgroup_analysis(
     return results
 
 
-@router.get("/{project_id}/available-outcomes")
+@router.get("/{project_id}/available-outcomes", dependencies=[Depends(project_access)])
 async def get_available_outcomes(
     project_id: int,
     db: Session = Depends(get_db),
@@ -353,7 +591,7 @@ async def get_available_outcomes(
     return analyzer.get_outcome_summary(study_data)
 
 
-@router.post("/{project_id}/sensitivity/{analysis_id}")
+@router.post("/{project_id}/sensitivity/{analysis_id}", dependencies=[Depends(project_access)])
 async def get_sensitivity_details(
     project_id: int,
     analysis_id: int,

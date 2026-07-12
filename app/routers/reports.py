@@ -27,6 +27,7 @@ from app.services.report_generator import ReportGenerator
 from app.services.grade_assessment import GRADEAssessment
 from app.services.enhanced_report_generator import EnhancedReportGenerator
 from app.utils.visualizations import create_prisma_diagram, create_risk_of_bias_plot
+from app.dependencies import project_access, article_access, study_access, outcome_access
 
 logger = logging.getLogger(__name__)
 
@@ -198,7 +199,7 @@ async def generate_report(
     )
 
 
-@router.get("/{project_id}/prisma")
+@router.get("/{project_id}/prisma", dependencies=[Depends(project_access)])
 async def get_prisma_data(
     project_id: int,
     db: Session = Depends(get_db),
@@ -240,7 +241,7 @@ async def get_prisma_data(
     }
 
 
-@router.post("/{project_id}/prisma-diagram")
+@router.post("/{project_id}/prisma-diagram", dependencies=[Depends(project_access)])
 async def generate_prisma_diagram_endpoint(
     project_id: int,
     db: Session = Depends(get_db),
@@ -267,7 +268,7 @@ async def generate_prisma_diagram_endpoint(
     }
 
 
-@router.post("/{project_id}/rob-plot")
+@router.post("/{project_id}/rob-plot", dependencies=[Depends(project_access)])
 async def generate_rob_plot(
     project_id: int,
     db: Session = Depends(get_db),
@@ -310,7 +311,7 @@ async def generate_rob_plot(
     }
 
 
-@router.get("/{project_id}/study-table")
+@router.get("/{project_id}/study-table", dependencies=[Depends(project_access)])
 async def get_study_characteristics_table(
     project_id: int,
     db: Session = Depends(get_db),
@@ -338,7 +339,7 @@ async def get_study_characteristics_table(
     return generator.generate_study_table(study_data)
 
 
-@router.get("/{project_id}/rob-table")
+@router.get("/{project_id}/rob-table", dependencies=[Depends(project_access)])
 async def get_rob_table(
     project_id: int,
     db: Session = Depends(get_db),
@@ -364,7 +365,7 @@ async def get_rob_table(
     return generator.generate_rob_table(study_data)
 
 
-@router.get("/download/{project_id}/{filename}")
+@router.get("/download/{project_id}/{filename}", dependencies=[Depends(project_access)])
 async def download_file(
     project_id: int,
     filename: str,
@@ -391,7 +392,7 @@ async def download_file(
 # ============== GRADE Assessment Endpoints ==============
 
 
-@router.post("/{project_id}/grade", response_model=GRADEAssessmentResponse)
+@router.post("/{project_id}/grade", response_model=GRADEAssessmentResponse, dependencies=[Depends(project_access)])
 async def assess_grade(
     project_id: int,
     request: GRADEAssessmentRequest,
@@ -527,7 +528,7 @@ async def assess_grade(
     )
 
 
-@router.get("/{project_id}/grade-summary")
+@router.get("/{project_id}/grade-summary", dependencies=[Depends(project_access)])
 async def get_grade_summary(
     project_id: int,
     db: Session = Depends(get_db),
@@ -786,7 +787,7 @@ async def generate_enhanced_report(
         )
 
 
-@router.get("/{project_id}/prisma-checklist")
+@router.get("/{project_id}/prisma-checklist", dependencies=[Depends(project_access)])
 async def get_prisma_checklist(
     project_id: int,
     db: Session = Depends(get_db),

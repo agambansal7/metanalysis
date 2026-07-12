@@ -1,0 +1,60 @@
+services:
+  db:
+    image: postgres:16
+    environment:
+      POSTGRES_USER: mal
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-mal_password}
+      POSTGRES_DB: metaanalysislabs
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U mal -d metaanalysislabs"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  redis:
+    image: redis:7
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  web:
+    build: .
+    depends_on:
+      db: { condition: service_healthy }
+      redis: { condition: service_healthy }
+    environment:
+      DATABASE_URL: postgresql://mal:${POSTGRES_PASSWORD:-mal_password}@db:5432/metaanalysislabs
+      REDIS_URL: redis://redis:6379/0
+      REQUIRE_AUTH: "true"
+      JWT_SECRET: ${JWT_SECRET:?set a 32+ byte secret}
+      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:?required}
+      OPENAI_API_KEY: ${OPENAI_API_KEY:?required}
+      NCBI_API_KEY: ${NCBI_API_KEY:-}
+    ports:
+      - "8000:8000"
+    volumes:
+      - uploads:/app/data
+
+  worker:
+    build: .
+    command: celery -A app.celery_app.celery worker --loglevel=info --concurrency=4
+    depends_on:
+      db: { condition: service_healthy }
+      redis: { condition: service_healthy }
+    environment:
+      DATABASE_URL: postgresql://mal:${POSTGRES_PASSWORD:-mal_password}@db:5432/metaanalysislabs
+      REDIS_URL: redis://redis:6379/0
+      JWT_SECRET: ${JWT_SECRET:?set a 32+ byte secret}
+      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:?required}
+      OPENAI_API_KEY: ${OPENAI_API_KEY:?required}
+      NCBI_API_KEY: ${NCBI_API_KEY:-}
+    volumes:
+      - uploads:/app/data
+
+volumes:
+  pgdata:
+  uploads:

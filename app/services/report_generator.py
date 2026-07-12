@@ -9,6 +9,7 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional
 
 from anthropic import Anthropic
+from app.utils.claude_response import get_response_text
 from docx import Document
 from docx.shared import Inches, Pt
 from docx.enum.text import WD_ALIGN_PARAGRAPH
@@ -87,7 +88,7 @@ class ReportGenerator:
                 ],
             )
 
-            return response.content[0].text
+            return get_response_text(response)
 
         except Exception as e:
             logger.error(f"Error generating methods section: {e}")
@@ -153,7 +154,7 @@ class ReportGenerator:
                 ],
             )
 
-            return response.content[0].text
+            return get_response_text(response)
 
         except Exception as e:
             logger.error(f"Error generating results section: {e}")
